@@ -668,6 +668,20 @@ function CampoQta({ p, valore, disabled, onSalva, etichetta }: { p: Prodotto; va
   )
 }
 
+/**
+ * Riga degli ordini (26.12.05.1): sotto quantità e versato ci sono etichette di altezza diversa, quindi
+ * tutte le celle stanno in alto e il testo semplice (nome, tessera, sede, totale, spunta) scende al centro
+ * della prima riga dei campi, invece di centrarsi sull'altezza della riga.
+ */
+const RIGA_ORDINE = '[&>td]:align-top [&>td:nth-child(-n+3)]:pt-3'
+/**
+ * Sul telefono (sotto i 768 px) la tabella delle persone scorre di lato: la colonna del nome resta ferma a
+ * sinistra e tessera e sede di lavoro non si mostrano (si vedono nella scheda della persona).
+ */
+const NOME_FERMO = 'max-md:sticky max-md:left-0 max-md:z-[2] max-md:bg-slate-900 max-md:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)]'
+const RIGA_MOBILE = `max-md:[&>td:first-child]:sticky max-md:[&>td:first-child]:left-0 max-md:[&>td:first-child]:z-[1] max-md:[&>td:first-child]:bg-slate-900 max-md:[&>td:first-child]:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)] max-md:[&>td:first-child]:whitespace-normal max-md:[&>td:first-child]:min-w-[7.5rem] max-md:[&>td:first-child]:max-w-[9rem] max-md:[&>td:first-child]:pl-3`
+const SOLO_LARGO = 'max-md:hidden'
+
 function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () => void; onApri: (id: string) => void }) {
   const [esporta, setEsporta] = useState(false)
   const { db, esegui, scelta } = useCral()
@@ -805,9 +819,9 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
               </div>
               <Scorrevole className="max-h-[560px]"><table className="w-full text-sm">
                 <thead className="sticky top-0 bg-slate-900 z-10 text-left text-[11px] uppercase tracking-wider text-slate-500">
-                  {mod === 'ORDINE' && <tr><th colSpan={4} />{gruppiProdotti(ini).map(g => <th key={g.tip} colSpan={g.prod.length} className="px-2 pt-2 pb-1 font-semibold text-center text-pink-300/90 border-b border-slate-800">{tipNome(db, g.tip)}</th>)}<th colSpan={4} /></tr>}
+                  {mod === 'ORDINE' && <tr><th colSpan={4} className="max-md:hidden" /><th colSpan={2} className={`md:hidden ${NOME_FERMO}`} />{gruppiProdotti(ini).map(g => <th key={g.tip} colSpan={g.prod.length} className="px-2 pt-2 pb-1 font-semibold text-center text-pink-300/90 border-b border-slate-800">{tipNome(db, g.tip)}</th>)}<th colSpan={4} /></tr>}
                   <tr>
-                    <Th k="nom" cls="px-5 py-2.5 font-semibold">Persona</Th><Th k="tessera">Tessera</Th><Th k="sede">Sede di lavoro</Th><Th k="consegna">Sede di consegna</Th>
+                    <Th k="nom" cls={`px-5 max-md:px-3 py-2.5 font-semibold ${NOME_FERMO}`}>Persona</Th><Th k="tessera" cls={`${thCls} ${SOLO_LARGO}`}>Tessera</Th><Th k="sede" cls={`${thCls} ${SOLO_LARGO}`}>Sede di lavoro</Th><Th k="consegna">Sede di consegna</Th>
                     {mod === 'SCELTA' && <Th k="scelta">Scelta</Th>}
                     {mod === 'ORDINE' && ini.prodotti.map(p => <th key={p.id} className="px-2 py-2 font-semibold text-center normal-case tracking-normal" title={`${prodLabel(db, p)} · ${fmtEuro(prezzoDi(p))}${perUnita(p)}${p.prezzoDef != null ? ` (definitivo; previsto ${fmtEuro(p.prezzo)})` : ''}${p.aMisura ? ' · a misura' : ''}${p.max ? ` · max ${p.max}` : ''}`}>{p.nome}<div className={`font-normal tabular-nums ${p.prezzoDef != null ? 'text-emerald-400/80' : 'text-slate-600'}`}>{fmtEuro(prezzoDi(p))}{perUnita(p)}{p.aMisura && <span className="ml-1 text-pink-300/80">· a misura</span>}</div></th>)}
                     {mod === 'ORDINE' && <><Th k="totale" cls={thCls + ' text-right'}>Totale</Th><Th k="saldo" cls={thCls + ' text-right'}>Versato</Th><th className={thCls}>Note</th></>}
@@ -816,10 +830,10 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                   {lista.map(s => {
                     const sc = ini.scelte[s.id]; const ordinato = haOrdinato(ini, s.id)
                     return (
-                      <tr key={s.id} className="hover:bg-slate-800/30">
+                      <tr key={s.id} className={`hover:bg-slate-800/30 ${RIGA_MOBILE} ${mod === 'ORDINE' ? RIGA_ORDINE : ''}`}>
                         {nomeCella(s)}
-                        <td className="px-3 py-2 font-mono text-xs text-slate-400">{s.tessera || '—'}</td>
-                        <td className="px-3 py-2 text-slate-400 text-xs whitespace-nowrap">{s.sede ? sedeBreve(sedeNome(db, s.sede)) : <span className="text-amber-400">non indicata</span>}</td>
+                        <td className={`px-3 py-2 font-mono text-xs text-slate-400 ${SOLO_LARGO}`}>{s.tessera || '—'}</td>
+                        <td className={`px-3 py-2 text-slate-400 text-xs whitespace-nowrap ${SOLO_LARGO}`}>{s.sede ? sedeBreve(sedeNome(db, s.sede)) : <span className="text-amber-400">non indicata</span>}</td>
                         <td className="px-3 py-1.5"><SceltaLuogo ini={ini} s={s} disabled={!perm.gestione} onChange={v => aggiorna(s.id, { luogo: v || null })} /></td>
                         {mod === 'SCELTA' && <td className="px-3 py-1.5"><div className="flex items-center gap-2">
                           <select disabled={!perm.raccolta} className={inputCls + ' py-1 text-xs min-w-[220px]'} value={sc?.opz ?? ''} onChange={e => aggiorna(s.id, { opz: e.target.value || null })}>
@@ -835,22 +849,22 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                             {q0 > 0 && (p.aMisura || im !== undefined) && <div className="mt-1">{daPesare(ini, s.id, p)
                               ? <button type="button" disabled={!perm.gestione} onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title="Peso vero ancora da scrivere: l'importo è a stima" className="rounded-full border border-dashed border-amber-700 px-2 py-0.5 text-[11px] whitespace-nowrap text-amber-300 hover:bg-amber-950/60 disabled:opacity-60">da pesare</button>
                               : <button type="button" onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title={`Importo della riga ${fmtEuro(importoRiga(ini, s.id, p))} (previsto ${fmtEuro(previstoRiga(ini, s.id, p))}). Clic per cambiare`} className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/60">{im !== undefined ? `€ ${fmtImp(im)} a mano` : `reale ${fmtQuantita(p, qr ?? q0)}`}</button>}</div>}
-                            {q0 > 0 && !p.aMisura && im === undefined && perm.gestione && <div><button type="button" onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title="Importo definitivo a mano (fattura che non torna con il prezzo)" className="mt-0.5 text-[10px] text-slate-600 hover:text-slate-300">€ a mano…</button></div>}
                             {cp && <div className="flex flex-col items-center gap-0.5 mt-1">
                               {breve && <button type="button" onClick={() => setConfAperta({ sid: s.id, pid: p.id })} title={`${cp.mano ? 'Scelte a mano' : 'Automatico'}: ${testoConfezioni(db, p, { ...cp, resto: 0 })}. Clic per cambiare`}
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap ${cp.mano ? 'bg-pink-950/70 text-pink-200 hover:bg-pink-900/60' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>{breve}{cp.mano && <Ico d={D.edit} cls="w-3 h-3" />}</button>}
                               {cp.resto > 0 && <button type="button" onClick={() => setConfAperta({ sid: s.id, pid: p.id })} title={`${fmtQ(misura(p, cp.resto))} ${umFormato(p)} non entrano in nessuna confezione. Clic per sceglierle a mano`}
                                 className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap bg-amber-950/70 text-amber-300 hover:bg-amber-900/60">non confez. · {fmtQ(misura(p, cp.resto))} {umFormato(p)}</button>}
-                            </div>}</td>
+                            </div>}
+                            {q0 > 0 && !p.aMisura && im === undefined && perm.gestione && <div className="mt-0.5"><button type="button" onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title="Importo definitivo a mano (fattura che non torna con il prezzo)" className="text-[10px] text-slate-600 hover:text-slate-300">€ a mano…</button></div>}</td>
                         })}
-                        {mod === 'ORDINE' && <><td className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap align-top">{ordinato ? <>{nettoSocio(db, ini, s.id) !== totaleSocio(ini, s.id) && <div className="text-[11px] text-slate-500 line-through">{fmtEuro(totaleSocio(ini, s.id))}</div>}<span className="text-white">{fmtEuro(nettoSocio(db, ini, s.id))}</span>
+                        {mod === 'ORDINE' && <><td className="px-3 pt-3 pb-1.5 text-right tabular-nums whitespace-nowrap align-top">{ordinato ? <><div className="text-white">{fmtEuro(nettoSocio(db, ini, s.id))}</div>{nettoSocio(db, ini, s.id) !== totaleSocio(ini, s.id) && <div className="text-[11px] text-slate-500 line-through" title="Prima dello sconto">{fmtEuro(totaleSocio(ini, s.id))}</div>}
                           {aStima(ini, s.id) ? <div><span className="rounded-full border border-dashed border-amber-700 px-1.5 text-[10px] text-amber-300" title="Qualche riga a misura non è ancora pesata: l'importo può cambiare">stima</span></div>
                             : previstoNetto(db, ini, s.id) !== nettoSocio(db, ini, s.id) && <div className="text-[11px] text-slate-500" title="Previsto all'ordine, prima di pesi, prezzo definitivo e importi a mano">prev. {fmtEuro(previstoNetto(db, ini, s.id))}</div>}
                           <div><button disabled={!perm.gestione} className={`text-[11px] ${persDi(ini, s.id) ? 'text-amber-300' : 'text-slate-500 hover:text-slate-300'}`} onClick={() => setSpOrd(s)}>{etichettaPers(persDi(ini, s.id), regolaCat(ini, catPersona(s, db)))}</button></div></> : <span className="text-slate-600">—</span>}</td>
                           <td className="px-3 py-1.5 align-top">{(ordinato || (sc?.versato ?? 0) > 0 || (sc?.reso ?? 0) > 0) ? <CellaVersato s={saldoOrdine(db, ini, s.id)} disabled={!perm.gestione} etichetta={nominativo(s)}
                             onVersato={n => aggiorna(s.id, { versato: n, pagato: null })} onReso={n => aggiorna(s.id, { ...fissaPagato(db, ini, s.id), reso: n || null })} /> : <span className="text-slate-600">—</span>}</td>
                           <td className="px-3 py-1.5"><input disabled={!perm.gestione} maxLength={500} className={inputCls + ' py-1 text-xs min-w-[150px]'} defaultValue={sc?.note ?? ''} key={`${s.id}-${sc?.note ?? ''}`} placeholder={ordinato ? 'Es. resto da dare' : ''} onBlur={e => { if (e.target.value !== (sc?.note ?? '')) aggiorna(s.id, { note: e.target.value || null }) }} /></td></>}
-                        <td className="px-5 py-2 text-center"><input type="checkbox" disabled={!perm.consegna || (mod === 'ORDINE' && !ordinato)} className="accent-indigo-500 w-4 h-4" checked={!!sc?.consegnato} onChange={e => aggiorna(s.id, { consegnato: e.target.checked })} aria-label={`Consegnato a ${nominativo(s)}`} /></td>
+                        <td className={`px-5 text-center ${mod === 'ORDINE' ? 'pt-3.5 pb-2' : 'py-2'}`}><input type="checkbox" disabled={!perm.consegna || (mod === 'ORDINE' && !ordinato)} className="max-md:h-6 max-md:w-6 accent-indigo-500 w-4 h-4" checked={!!sc?.consegnato} onChange={e => aggiorna(s.id, { consegnato: e.target.checked })} aria-label={`Consegnato a ${nominativo(s)}`} /></td>
                       </tr>)
                   })}
                   {!lista.length && <tr><td colSpan={20} className="px-5 py-10 text-center text-slate-500">{singoli && !ini.partecipanti.length ? 'Nessun partecipante: usa «Importa partecipanti» o «Nuovo partecipante».' : 'Nessuno con questi filtri.'}</td></tr>}

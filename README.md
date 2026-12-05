@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.05-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.05.1-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -695,6 +695,14 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.05.1
+**Modulo CRAL: righe degli ordini allineate, pagina dell'evento e unita' di misura sul telefono**
+
+- **Righe degli ordini** (pagina dell'evento *Ordine*): tutte le celle partono dall'alto e nome, tessera, sede e totale stanno sulla linea delle caselle della quantita', anche quando sotto ci sono i tag (da pesare, reale, € a mano, confezioni) o il restituito. «€ a mano…» sotto il tag delle confezioni. Nel totale prima il netto e sotto, barrato, il lordo prima dello sconto.
+- **Telefono** (sotto i 768 px): nella tabella delle persone degli eventi a scelta, senza scelta e a ordine la colonna del nome resta ferma a sinistra mentre si scorre di lato; tessera e sede di lavoro non si mostrano (restano nella scheda del socio); casella «Consegnato» piu' grande (24 px). *Parametri › Unita' di misura*: senza la colonna del codice (mostrato accanto al nome se diverso dal simbolo), «attiva» e «di partenza» sotto la descrizione. Schermo da computer invariato.
+- Client: `IniziativeTab.tsx`, `ParametriTab.tsx`. Server e database invariati (nessuna migrazione).
+- Test: client 147, typecheck e build. Pagina dell'evento, riquadro del peso, quote e *Parametri* provati in Chrome a 390, 768 e 1600 px con dati inventati: nessuno scorrimento orizzontale della pagina, solo la tabella scorre.
 
 ### 26.12.05
 **Modulo CRAL: unita' di misura flessibili, versato in parte o in piu' con il restituito, prezzo a misura e prezzo definitivo, conguagli, tracciato T8**

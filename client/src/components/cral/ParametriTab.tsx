@@ -262,13 +262,16 @@ function ParametriUnita() {
       <div className="divide-y divide-slate-800/70">
         {db.unita.map(u => (
           <div key={u.id} className="px-5 py-2 flex items-center gap-3 text-sm">
-            <span className="font-mono text-[11px] text-slate-500 w-10 shrink-0">{u.id}</span>
+            <span className="font-mono text-[11px] text-slate-500 w-10 shrink-0 max-md:hidden">{u.id}</span>
             <div className="flex-1 min-w-0">
-              <p className={u.attiva ? 'text-slate-100' : 'text-slate-500 line-through'}>{u.nome} <span className="text-slate-400">({u.simbolo})</span></p>
+              <p className={u.attiva ? 'text-slate-100' : 'text-slate-500 line-through'}>{u.nome} <span className="text-slate-400">({u.simbolo})</span>{u.id !== u.simbolo && <span className="md:hidden font-mono text-[11px] text-slate-500"> · {u.id}</span>}</p>
               <p className="text-[11px] text-slate-500 tabular-nums">{[GRANDEZZE[u.grandezza][0], vale(u), u.decimali === 1 ? '1 decimale' : u.decimali ? `${u.decimali} decimali` : 'solo interi', u.confezionabile ? 'con confezioni' : 'senza confezioni', usi(u.id) ? `${usi(u.id)} ${usi(u.id) === 1 ? 'uso' : 'usi'}` : ''].filter(x => x && x !== '—').join(' · ')}</p>
+              {/* sul telefono «attiva» e «di partenza» vanno sotto la descrizione, per lasciare spazio al testo */}
+              {u.sistema ? <p className="md:hidden text-[11px] text-slate-600">di partenza</p>
+                : <label className="md:hidden mt-1 inline-flex items-center gap-2 text-xs text-slate-400"><input type="checkbox" className="accent-indigo-500 h-5 w-5" checked={u.attiva} onChange={e => void esegui(() => cralApi.aggiornaUnita(u.id, { attiva: e.target.checked }), e.target.checked ? 'Unità attivata' : 'Unità disattivata', 'info')} />attiva</label>}
             </div>
-            {!u.sistema && <label className="flex items-center gap-1 text-xs text-slate-400 shrink-0"><input type="checkbox" className="accent-indigo-500" checked={u.attiva} onChange={e => void esegui(() => cralApi.aggiornaUnita(u.id, { attiva: e.target.checked }), e.target.checked ? 'Unità attivata' : 'Unità disattivata', 'info')} />attiva</label>}
-            {u.sistema && <span className="text-[11px] text-slate-600 shrink-0" title="Unità di partenza: si rinomina soltanto">di partenza</span>}
+            {!u.sistema && <label className="max-md:hidden flex items-center gap-1 text-xs text-slate-400 shrink-0"><input type="checkbox" className="accent-indigo-500" checked={u.attiva} onChange={e => void esegui(() => cralApi.aggiornaUnita(u.id, { attiva: e.target.checked }), e.target.checked ? 'Unità attivata' : 'Unità disattivata', 'info')} />attiva</label>}
+            {u.sistema && <span className="max-md:hidden text-[11px] text-slate-600 shrink-0" title="Unità di partenza: si rinomina soltanto">di partenza</span>}
             <button className={btnPiccoloSec + ' shrink-0'} onClick={() => apri(u)}>Modifica</button>
           </div>))}
       </div>
