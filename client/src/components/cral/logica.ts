@@ -7,8 +7,9 @@
 // ============================================================
 
 import { ESIGENZE } from './contatti'
+import { decimaliDi, fmtMisura, fmtNum, misurabile, simbolo, unitaDi } from './unita'
 import type {
-  CatSconto, Db, Formato, Iniziativa, Modalita, ParametriTessera, Persona, Prodotto, Relazione, Richiesta,
+  CatSconto, Db, Formato, Iniziativa, Modalita, ParametriTessera, PatchScelta, Persona, Prodotto, Relazione, Richiesta,
   ScontoPers, ScontoRegola, StatoPeriodo, TipoPersona, QuotaSocio, StatoQuota, Gruppo, RegolaStato, StatoEvento,
 } from './tipi.ts'
 
@@ -49,7 +50,8 @@ export function parseEuro(t: unknown): number | null {
   const n = Number(s)
   return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : null
 }
-export const fmtQ = (n: number): string => (Number.isInteger(n) ? String(n) : String(+n.toFixed(2)).replace('.', ','))
+/** Una quantità: fino a tre decimali (1,047 kg), senza zeri in fondo. */
+export const fmtQ = (n: number): string => fmtNum(n, 3)
 
 // ── Persone ──────────────────────────────────────────────────
 export const TIPOLOGIE: Record<TipoPersona, [string, 'nuovo' | 'cf' | 'cyan' | 'fam', string]> = {
@@ -152,12 +154,49 @@ export function riepilogo(db: Db, ini: Iniziativa, mancantiComePred: boolean): R
 
 // ── Ordini ───────────────────────────────────────────────────
 export const qta = (ini: Iniziativa, sid: string, pid: string): number => ini.scelte[sid]?.q?.[pid] ?? 0
-export const totaleSocio = (ini: Iniziativa, sid: string): number => ini.prodotti.reduce((a, p) => a + Math.round(qta(ini, sid, p.id) * p.prezzo), 0)
+
+// ── Prezzo a misura e prezzo definitivo (26.12.05) ───────────
+// Il dovuto di una riga è l'importo a mano, se c'è; altrimenti la quantità reale (per i prodotti a
+// misura, se pesata) o quella ordinata, per il prezzo definitivo (se c'è) o il prezzo. Senza peso e
+// senza importo a mano una riga a misura è «a stima».
+/** Il prezzo che vale adesso: quello della fattura, se c'è. */
+export const prezzoDi = (p: Pick<Prodotto, 'prezzo' | 'prezzoDef'>): number => p.prezzoDef ?? p.prezzo
+/** La quantità reale scritta per una persona (solo prodotti a misura), o undefined. */
+export const qtaReale = (ini: Pick<Iniziativa, 'scelte'>, sid: string, p: Pick<Prodotto, 'id' | 'aMisura'>): number | undefined =>
+  p.aMisura ? ini.scelte[sid]?.qr?.[p.id] : undefined
+/** L'importo a mano di una riga, o undefined. */
+export const importoMano = (ini: Pick<Iniziativa, 'scelte'>, sid: string, pid: string): number | undefined => ini.scelte[sid]?.ir?.[pid]
+/** La quantità su cui si paga: la reale, se c'è, altrimenti l'ordinata. */
+export const qtaConto = (ini: Iniziativa, sid: string, p: Prodotto): number => qtaReale(ini, sid, p) ?? qta(ini, sid, p.id)
+/** Il dovuto lordo di una riga (centesimi). */
+export function importoRiga(ini: Iniziativa, sid: string, p: Prodotto): number {
+  if (!(qta(ini, sid, p.id) > 0)) return 0
+  return importoMano(ini, sid, p.id) ?? Math.round(qtaConto(ini, sid, p) * prezzoDi(p))
+}
+/** Il lordo previsto all'ordine: quantità ordinata × prezzo. */
+export const previstoRiga = (ini: Iniziativa, sid: string, p: Prodotto): number => Math.round(qta(ini, sid, p.id) * p.prezzo)
+/** Riga a misura ordinata e non ancora pesata (né con l'importo a mano). */
+export const daPesare = (ini: Iniziativa, sid: string, p: Prodotto): boolean =>
+  !!p.aMisura && qta(ini, sid, p.id) > 0 && qtaReale(ini, sid, p) === undefined && importoMano(ini, sid, p.id) === undefined
+export const aStima = (ini: Iniziativa, sid: string): boolean => ini.prodotti.some(p => daPesare(ini, sid, p))
+/** La riga è cambiata rispetto al previsto (peso, prezzo definitivo o importo a mano). */
+export const rigaConguagliata = (ini: Iniziativa, sid: string, p: Prodotto): boolean => importoRiga(ini, sid, p) !== previstoRiga(ini, sid, p)
+export const totaleSocio = (ini: Iniziativa, sid: string): number => ini.prodotti.reduce((a, p) => a + importoRiga(ini, sid, p), 0)
+export const previstoSocio = (ini: Iniziativa, sid: string): number => ini.prodotti.reduce((a, p) => a + previstoRiga(ini, sid, p), 0)
+/** L'evento ha prodotti a misura o prezzi definitivi: si mostrano previsto e definitivo. */
+export const conConguaglio = (ini: Pick<Iniziativa, 'prodotti'>): boolean => ini.prodotti.some(p => p.aMisura || p.prezzoDef != null)
 export const tipNome = (db: Db, id: string): string => db.tipologie.find(t => t.id === id)?.nome ?? id
 export const prodLabel = (db: Db, p: Prodotto): string => `${tipNome(db, p.tipologia)} · ${p.nome}`
-export const perUnita = (p: Prodotto): string => (p.unita === 'kg' ? '/kg' : p.unita === 'lt' ? '/lt' : p.unita === 'cas' ? '/cassetta' : '')
-/** 26.11.25: al kg e al litro le quantità hanno i decimali. */
-export const conDecimali = (p: Pick<Prodotto, 'unita'>): boolean => p.unita === 'kg' || p.unita === 'lt'
+/** «/kg», «/hg», «/cassetta»; al pezzo niente. */
+export const perUnita = (p: Pick<Prodotto, 'unita'>): string => {
+  if (p.unita === 'pz') return ''
+  const u = unitaDi(p.unita)
+  return `/${misurabile(u) ? u.simbolo : u.nome.toLowerCase()}`
+}
+/** 0032: le quantità hanno i decimali se li ammette l'unità (kg, litri, etti…). */
+export const conDecimali = (p: Pick<Prodotto, 'unita'>): boolean => decimaliDi(p.unita) > 0
+/** Una quantità di un prodotto con la sua unità, come si stampa: «1,5 kg», «3 cassette», al pezzo il solo numero. */
+export const fmtQuantita = (p: Pick<Prodotto, 'unita'>, n: number): string => fmtMisura(n, p.unita)
 /** Prodotti raggruppati per tipologia, nell'ordine in cui compaiono: per le intestazioni a due livelli. */
 export function gruppiProdotti(ini: Iniziativa): Array<{ tip: string; prod: Prodotto[] }> {
   const g: Array<{ tip: string; prod: Prodotto[] }> = []
@@ -172,19 +211,19 @@ export const haOrdinato = (ini: Iniziativa, sid: string): boolean => pezziSocio(
 // Un prodotto può avere dei formati (es. castagne in sacchi da 1 e da 2 kg). A ogni persona si propone
 // il numero minimo di confezioni che fa esattamente la sua quantità; se non si può, il più possibile e
 // il resto «non confezionabile». Si sceglie anche a mano (Scelta.conf): allora la quantità è la somma.
-/** Unità in cui si misura un prodotto (e i suoi formati). */
-export const umDi = (p: Pick<Prodotto, 'unita'>): string => (p.unita === 'kg' ? 'kg' : p.unita === 'lt' ? 'lt' : 'pz')
-/** I formati validi di un prodotto: a cassetta non ce ne sono. */
-export const formati = (p: Prodotto): Formato[] => (p.unita === 'cas' ? [] : (p.confezioni ?? []).filter(f => f.q > 0))
+/** Unità in cui si misura un prodotto (e i suoi formati): il simbolo dell'unità di vendita. */
+export const umDi = (p: Pick<Prodotto, 'unita'>): string => simbolo(p.unita)
+/** I formati validi di un prodotto: con un'unità che non ammette confezioni (a cassetta) non ce ne sono. */
+export const formati = (p: Prodotto): Formato[] => (!unitaDi(p.unita).confezionabile ? [] : (p.confezioni ?? []).filter(f => f.q > 0))
 export const nomeConfezione = (db: Pick<Db, 'confezioni'>, id: string): string => db.confezioni.find(c => c.id === id)?.nome ?? id
 /** «Sacco 2 kg» */
 /**
  * 26.11.25.3: un prodotto al pezzo con un contenuto (es. castagne «al pezzo» da 1 kg) mostra formati,
  * resti e totali delle confezioni nell'unità del contenuto. Nei dati i formati restano in pezzi.
  */
-const perContenuto = (p: Pick<Prodotto, 'unita' | 'contenuto'>): boolean => p.unita === 'pz' && !!p.contenuto
+const perContenuto = (p: Pick<Prodotto, 'unita' | 'contenuto'>): boolean => !misurabile(unitaDi(p.unita)) && !!p.contenuto
 /** Unità in cui si leggono i formati: quella del contenuto per i prodotti al pezzo che ne hanno uno. */
-export const umFormato = (p: Pick<Prodotto, 'unita' | 'contenuto' | 'contenutoUm'>): string => (perContenuto(p) ? p.contenutoUm : umDi(p))
+export const umFormato = (p: Pick<Prodotto, 'unita' | 'contenuto' | 'contenutoUm'>): string => (perContenuto(p) ? simbolo(p.contenutoUm) : umDi(p))
 /** Una quantità nell'unità di vendita, portata nell'unità dei formati (pezzi × contenuto). */
 export const misura = (p: Pick<Prodotto, 'unita' | 'contenuto'>, n: number): number => (perContenuto(p) ? Math.round(n * p.contenuto! * 1000) / 1000 : n)
 export const etichettaFormato = (db: Pick<Db, 'confezioni'>, p: Prodotto, f: Formato): string => `${nomeConfezione(db, f.tipo)} ${fmtQ(misura(p, f.q))} ${umFormato(p)}`
@@ -247,18 +286,23 @@ export function sommaConfezioni(ini: Pick<Iniziativa, 'scelte'>, sids: string[],
  * Colonne di una tabella per sede o per persona: la quantità di ogni prodotto e, per i prodotti con formati,
  * subito dopo una colonna per formato (più «non confezionato» se a qualcuno resta qualcosa fuori).
  */
-export interface ColonnaOrdine { p: Prodotto; f: Formato | null; resto: boolean }
+/** 26.12.05: `reale` = per un prodotto a misura, la quantità vera (pesata dove c'è, altrimenti l'ordinata). */
+export interface ColonnaOrdine { p: Prodotto; f: Formato | null; resto: boolean; reale?: boolean }
 export function colonneOrdine(ini: Iniziativa, sids: string[]): ColonnaOrdine[] {
   return ini.prodotti.flatMap(p => {
     const fs = formati(p)
-    if (!fs.length) return [{ p, f: null, resto: false }]
+    const pesato = !!p.aMisura && sids.some(sid => qtaReale(ini, sid, p) !== undefined)
+    const coda = pesato ? [{ p, f: null, resto: false, reale: true }] : []
+    if (!fs.length) return [{ p, f: null, resto: false }, ...coda]
     const r = sids.some(sid => (confezioniDi(ini, sid, p)?.resto ?? 0) > 0)
-    return [{ p, f: null, resto: false }, ...fs.map(f => ({ p, f, resto: false })), ...(r ? [{ p, f: null, resto: true }] : [])]
+    return [{ p, f: null, resto: false }, ...fs.map(f => ({ p, f, resto: false })), ...(r ? [{ p, f: null, resto: true }] : []), ...coda]
   })
 }
+/** Chiave unica di una colonna (per React). */
+export const chiaveColonna = (c: ColonnaOrdine): string => `${c.p.id}|${c.f?.id ?? (c.resto ? 'R' : c.reale ? 'Q' : '')}`
 /** Sottotitolo di una colonna: «totale kg», «Sacco 2 kg», «non confezionato» (vuoto per i prodotti senza formati). */
 export const sottoColonna = (db: Pick<Db, 'confezioni'>, c: ColonnaOrdine): string =>
-  c.f ? etichettaFormato(db, c.p, c.f) : c.resto ? 'non confezionato' : formati(c.p).length ? `totale ${umDi(c.p)}` : ''
+  c.reale ? `reale ${umDi(c.p)}` : c.f ? etichettaFormato(db, c.p, c.f) : c.resto ? 'non confezionato' : formati(c.p).length ? `totale ${umDi(c.p)}` : c.p.aMisura && c.p.unita !== 'pz' ? `ordinato ${umDi(c.p)}` : ''
 /** Il valore di una colonna come si stampa: il resto con l'unità, zero come «0» (o vuoto se `vuotoSeZero`). */
 export function cellaColonna(ini: Iniziativa, sids: string[], c: ColonnaOrdine, vuotoSeZero = false): string {
   const v = valoreColonna(ini, sids, c)
@@ -277,9 +321,56 @@ export function contaConfezioni(db: Pick<Db, 'confezioni'>, tipo: string, n: num
 }
 /** Il valore di una colonna per un gruppo di persone: quantità, confezioni di un formato o resto. */
 export function valoreColonna(ini: Iniziativa, sids: string[], c: ColonnaOrdine): number {
-  if (!c.f && !c.resto) return sids.reduce((a, sid) => a + qta(ini, sid, c.p.id), 0)
+  if (c.reale) return Math.round(sids.reduce((a, sid) => a + (qta(ini, sid, c.p.id) > 0 ? qtaConto(ini, sid, c.p) : 0), 0) * 1000) / 1000
+  if (!c.f && !c.resto) return Math.round(sids.reduce((a, sid) => a + qta(ini, sid, c.p.id), 0) * 1000) / 1000
   const s = sommaConfezioni(ini, sids, c.p)
   return c.resto ? s.resto : s.n[c.f!.id] ?? 0
+}
+
+// ── Saldo: versato in parte, in più, restituito (26.12.05) ───
+// Saldo = dovuto − versato + restituito. Positivo: manca ancora; negativo: versato in più (da restituire).
+export type StatoSaldo = 'NULLA' | 'DA_PAGARE' | 'PARZIALE' | 'SALDATO' | 'IN_PIU' | 'RESTITUITO'
+export interface Saldo { dovuto: number; versato: number; reso: number; saldo: number; stato: StatoSaldo }
+export function saldoDi(dovuto: number, versato: number, reso = 0): Saldo {
+  const saldo = dovuto - versato + reso
+  const stato: StatoSaldo = !dovuto && !versato && !reso ? 'NULLA'
+    : saldo > 0 ? (versato > 0 ? 'PARZIALE' : 'DA_PAGARE')
+      : saldo < 0 ? 'IN_PIU' : reso > 0 ? 'RESTITUITO' : 'SALDATO'
+  return { dovuto, versato, reso, saldo, stato }
+}
+/** «da pagare 18,00 €», «manca 8,00 €», «saldato», «in più 5,00 €», «restituiti 5,00 €». */
+export function testoSaldo(s: Saldo): string {
+  switch (s.stato) {
+    case 'NULLA': return '—'
+    case 'DA_PAGARE': return `da pagare ${fmtEuro(s.saldo)}`
+    case 'PARZIALE': return `manca ${fmtEuro(s.saldo)}`
+    case 'IN_PIU': return `in più ${fmtEuro(-s.saldo)}`
+    case 'RESTITUITO': return `restituiti ${fmtEuro(s.reso)}`
+    default: return 'saldato'
+  }
+}
+/** Lo stesso, per report e CSV: «manca 8,00», «in più 5,00». */
+export function testoSaldoBreve(s: Saldo): string {
+  switch (s.stato) {
+    case 'NULLA': return ''
+    case 'DA_PAGARE': case 'PARZIALE': return `manca ${fmtImp(s.saldo)}`
+    case 'IN_PIU': return `in più ${fmtImp(-s.saldo)}`
+    case 'RESTITUITO': return 'restituito'
+    default: return 'saldato'
+  }
+}
+/**
+ * Un importo scritto a mano nel campo «Versato»: «30» o «30,00» sostituisce, «+8» si somma a quello
+ * registrato, «-5» lo toglie. Vuoto = 0. null = non valido.
+ */
+export function leggiImporto(t: string, prima: number): number | null {
+  const s = t.trim()
+  if (!s) return 0
+  const m = s.match(/^([+-])\s*(.+)$/)
+  const v = parseEuro(m ? m[2]! : s)
+  if (v === null) return null
+  const n = !m ? v : m[1] === '+' ? prima + v : prima - v
+  return n < 0 ? null : n
 }
 
 // ── Sconti ───────────────────────────────────────────────────
@@ -326,15 +417,41 @@ export const descrScontoPers = (p: ScontoPers): string => (p.tipo === 'NO' ? 'ne
 export const scontoOrdine = (db: Db, ini: Iniziativa, sid: string): ScontoRegola | ScontoPers | null =>
   persDi(ini, sid) ?? regolaCat(ini, catPersona(persona(db, sid), db))
 export const nettoSocio = (db: Db, ini: Iniziativa, sid: string): number => applicaSconto(totaleSocio(ini, sid), scontoOrdine(db, ini, sid))
+/** Il netto previsto all'ordine (prima di pesi, fattura e importi a mano). */
+export const previstoNetto = (db: Db, ini: Iniziativa, sid: string): number => applicaSconto(previstoSocio(ini, sid), scontoOrdine(db, ini, sid))
+/** Dovuto di una persona: il netto, se ha ordinato. */
+export const dovutoOrdine = (db: Db, ini: Iniziativa, sid: string): number => (haOrdinato(ini, sid) ? nettoSocio(db, ini, sid) : 0)
+/** Versato (26.12.05): quello scritto; senza, il vecchio «pagato» vale il dovuto. */
+export function versatoOrdine(db: Db, ini: Iniziativa, sid: string): number {
+  const sc = ini.scelte[sid]
+  return sc?.versato ?? (sc?.pagato ? dovutoOrdine(db, ini, sid) : 0)
+}
+export const saldoOrdine = (db: Db, ini: Iniziativa, sid: string): Saldo => saldoDi(dovutoOrdine(db, ini, sid), versatoOrdine(db, ini, sid), ini.scelte[sid]?.reso ?? 0)
+/**
+ * Prima di cambiare il dovuto (pesi, prezzo definitivo, importo a mano) chi aveva solo la spunta «pagato»
+ * riceve il versato del dovuto di adesso: dopo il conguaglio risulta «manca …» e non «saldato».
+ */
+export const fissaPagato = (db: Db, ini: Iniziativa, sid: string): PatchScelta =>
+  (ini.scelte[sid]?.pagato && ini.scelte[sid]?.versato === undefined ? { versato: dovutoOrdine(db, ini, sid), pagato: null } : {})
 
-export interface ContiOrdine { dest: Persona[]; ord: Persona[]; lordo: number; sconti: number; totale: number; incassato: number; pezzi: number }
+export interface ContiOrdine {
+  dest: Persona[]; ord: Persona[]; lordo: number; sconti: number; totale: number; incassato: number; pezzi: number
+  /** 26.12.05: versato, restituito, ancora da incassare, versato in più (da restituire), previsto, righe da pesare */
+  versato: number; reso: number; daIncassare: number; inPiu: number; previsto: number; daPesare: number
+}
 export function contiOrdine(db: Db, ini: Iniziativa): ContiOrdine {
   const dest = destinatari(db, ini)
   const ord = dest.filter(s => haOrdinato(ini, s.id))
   const lordo = ord.reduce((a, s) => a + totaleSocio(ini, s.id), 0)
   const totale = ord.reduce((a, s) => a + nettoSocio(db, ini, s.id), 0)
-  const incassato = ord.filter(s => ini.scelte[s.id]?.pagato).reduce((a, s) => a + nettoSocio(db, ini, s.id), 0)
-  return { dest, ord, lordo, sconti: lordo - totale, totale, incassato, pezzi: ord.reduce((a, s) => a + pezziSocio(ini, s.id), 0) }
+  const saldi = dest.map(s => saldoOrdine(db, ini, s.id))
+  const versato = saldi.reduce((a, x) => a + x.versato, 0), reso = saldi.reduce((a, x) => a + x.reso, 0)
+  return {
+    dest, ord, lordo, sconti: lordo - totale, totale, incassato: versato - reso, pezzi: ord.reduce((a, s) => a + pezziSocio(ini, s.id), 0),
+    versato, reso, daIncassare: saldi.reduce((a, x) => a + Math.max(0, x.saldo), 0), inPiu: saldi.reduce((a, x) => a + Math.max(0, -x.saldo), 0),
+    previsto: ord.reduce((a, s) => a + previstoNetto(db, ini, s.id), 0),
+    daPesare: ord.reduce((a, s) => a + ini.prodotti.filter(p => daPesare(ini, s.id, p)).length, 0),
+  }
 }
 /** `ids`: chi ha ordinato in quella sede (per le colonne delle confezioni, 26.11.25). */
 export interface RigaSede { q: Record<string, number>; eur: number; n: number; ids: string[] }
@@ -358,6 +475,10 @@ export const scontoRichiesta = (db: Db, ini: Iniziativa, r: Richiesta): ScontoRe
 export const lordoRichiesta = (ini: Iniziativa, r: Richiesta): number => r.qta * (ini.articoli.find(x => x.id === r.art)?.prezzo ?? 0)
 export const importoRichiesta = (db: Db, ini: Iniziativa, r: Richiesta): number =>
   applicaSconto(lordoRichiesta(ini, r), scontoRichiesta(db, ini, r), r.sconto ? 1 : r.qta)
+/** 26.12.05: versato di una richiesta: quello scritto; senza, il vecchio «pagato» vale l'importo. Annullata: si deve 0. */
+export const versatoRichiesta = (db: Db, ini: Iniziativa, r: Richiesta): number => r.versato ?? (r.pagato ? importoRichiesta(db, ini, r) : 0)
+export const saldoRichiesta = (db: Db, ini: Iniziativa, r: Richiesta): Saldo =>
+  saldoDi(r.stato === 'ANNULLATA' ? 0 : importoRichiesta(db, ini, r), versatoRichiesta(db, ini, r), r.reso ?? 0)
 export const nomeDi = (db: Db, id: string): string => { const p = persona(db, id); return p ? nominativo(p) : id }
 
 export interface ContoArticolo { car: number; con: number; att: number; giac: number; disp: number }
@@ -432,15 +553,18 @@ export function riepilogoAlimentare(persone: Persona[]): { conteggi: Array<[stri
 }
 export const aCaricoDi = (db: Db, ini: Iniziativa, s: Persona): string => { const r = rifDi(db, ini, s); return r && r.id !== s.id ? nominativo(r) : '' }
 export const occupati = (db: Db, ini: Iniziativa, pid: string): number => destinatari(db, ini).filter(s => pagaPer(statoPer(ini, s.id, pid))).length
-export interface ContiTurni { dest: Persona[]; isc: Persona[]; dovuto: number; versato: number; settimane: number }
+export const saldoTurni = (db: Db, ini: Iniziativa, s: Persona): Saldo => saldoDi(dovutoTurni(db, ini, s), ini.scelte[s.id]?.versato ?? 0, ini.scelte[s.id]?.reso ?? 0)
+export interface ContiTurni { dest: Persona[]; isc: Persona[]; dovuto: number; versato: number; settimane: number; reso: number; daIncassare: number; inPiu: number }
 export function contiTurni(db: Db, ini: Iniziativa): ContiTurni {
   const dest = destinatari(db, ini)
   const isc = dest.filter(s => periodiDovuti(ini, s.id) > 0)
+  const saldi = dest.map(s => saldoTurni(db, ini, s))
   return {
     dest, isc,
     dovuto: isc.reduce((a, s) => a + dovutoTurni(db, ini, s), 0),
     versato: dest.reduce((a, s) => a + (ini.scelte[s.id]?.versato ?? 0), 0),
     settimane: isc.reduce((a, s) => a + periodiDovuti(ini, s.id), 0),
+    reso: saldi.reduce((a, x) => a + x.reso, 0), daIncassare: saldi.reduce((a, x) => a + Math.max(0, x.saldo), 0), inPiu: saldi.reduce((a, x) => a + Math.max(0, -x.saldo), 0),
   }
 }
 const isoLocale = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -510,17 +634,31 @@ export const rataMese = (imp: number, k: number): number => { const r = Math.flo
 /** Versato reale (0024): importi delle rate più l'unica soluzione. */
 export const versatoDi = (q: Pick<QuotaSocio, 'importi' | 'versatoUnica'>): number => (q.importi ?? []).reduce((a, v) => a + v, 0) + (q.versatoUnica ?? 0)
 export const versatoQuota = (db: Db, anno: number, s: Persona): number => versatoDi(quotaSocio(db, anno, s))
+/** 26.12.05: saldo della quota (dovuto: la quota, zero se esente), col restituito. */
+export const saldoQuota = (db: Db, anno: number, s: Persona): Saldo =>
+  saldoDi(statoQuota(db, anno, s) === 'ESENTE' ? 0 : quotaAnno(db, anno), versatoQuota(db, anno, s), quotaSocio(db, anno, s).reso ?? 0)
 /**
  * Modifica a mano (stessa regola del server, lib/cral.ts): accendere un mese
  * registra la rata (o lascia l'importo se maggiore), spegnerlo lo azzera;
  * l'unica soluzione pagata registra la quota dell'anno.
  */
-export function quotaDopoModifica(cur: QuotaSocio, patch: Partial<Pick<QuotaSocio, 'modo' | 'mesi' | 'pagataIl' | 'note'>>, imp: number): QuotaSocio {
+export function quotaDopoModifica(cur: QuotaSocio, patch: Partial<Pick<QuotaSocio, 'modo' | 'mesi' | 'importi' | 'pagataIl' | 'note' | 'versatoUnica' | 'reso'>>, imp: number): QuotaSocio {
   const q: QuotaSocio = { ...cur, mesi: [...cur.mesi], importi: [...(cur.importi ?? Array<number>(12).fill(0))] }
   if (patch.modo !== undefined) q.modo = patch.modo
   if (patch.note !== undefined) q.note = patch.note
-  if (patch.mesi) { q.mesi = [...patch.mesi]; q.importi = q.importi.map((v, k) => (q.mesi[k] ? Math.max(v, rataMese(imp, k)) : 0)) }
+  // 26.12.05: importi scritti a mano: il mese è pagato se copre la rata, tutti se un versamento copre l'anno
+  if (patch.importi) {
+    q.importi = patch.importi.map(v => Math.max(0, Math.round(v)))
+    q.mesi = q.importi.map((v, k) => v > 0 && v >= rataMese(imp, k))
+    if (imp > 0 && q.importi.some(v => v >= imp)) q.mesi = q.mesi.map(() => true)
+  } else if (patch.mesi) { q.mesi = [...patch.mesi]; q.importi = q.importi.map((v, k) => (q.mesi[k] ? Math.max(v, rataMese(imp, k)) : 0)) }
   if (patch.pagataIl !== undefined) { q.pagataIl = patch.pagataIl; q.versatoUnica = patch.pagataIl ? Math.max(cur.versatoUnica ?? 0, imp) : null }
+  if (patch.versatoUnica !== undefined) {
+    const v = patch.versatoUnica && patch.versatoUnica > 0 ? Math.round(patch.versatoUnica) : null
+    q.versatoUnica = v
+    if (!v || v < imp) q.pagataIl = null
+  }
+  if (patch.reso !== undefined) q.reso = patch.reso && patch.reso > 0 ? Math.round(patch.reso) : null
   return q
 }
 

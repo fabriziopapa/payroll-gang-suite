@@ -8,6 +8,7 @@
 // ============================================================
 
 import type { Alimentari, Contatti } from './contatti'
+import { UNITA_DI_SISTEMA, registraUnita } from './unita'
 
 export type TipoPersona = 'SD' | 'SE' | 'EST' | 'FAM'
 /** Gruppi di partecipanti di un evento: le tipologie, con FEX = familiari di esterni (26.11.11.3). */
@@ -44,6 +45,12 @@ export interface StatoEvento { id: string; nome: string; colore: string; regola:
 export interface Tipologia { id: string; nome: string; attiva: boolean; ordine: number }
 /** 0031: tipo di confezione (Sacco, Pacco, Latta…), in Parametri. */
 export interface TipoConfezione { id: string; nome: string; attiva: boolean; ordine: number }
+/** 0032: unità di misura (Parametri): grandezza, fattore rispetto all'unità base (kg, l, m), decimali ammessi. */
+export type Grandezza = 'MASSA' | 'VOLUME' | 'LUNGHEZZA' | 'CONTEGGIO'
+export interface UnitaMisura {
+  id: string; nome: string; simbolo: string; grandezza: Grandezza; fattore: number; decimali: number
+  confezionabile: boolean; sistema: boolean; attiva: boolean; ordine: number
+}
 export interface ParametriTessera {
   formato: 'NUM' | 'PREF'; prefisso: string; cifre: number; prossimo: number
   riammissione: 'NUOVO' | 'SUFFISSO'; sepSuffisso: '' | '/' | '-' | '.'; cifreSuffisso: number
@@ -58,7 +65,10 @@ export interface Scelta {
   opz?: string
   q?: Record<string, number>
   per?: Record<string, StatoPeriodo>
+  /** Versato in tutto (centesimi). Negli ordini, assente = vale il vecchio «pagato» (versato = dovuto). */
   versato?: number
+  /** 26.12.05: restituito a chi ha versato in più. */
+  reso?: number
   pagato?: boolean
   consegnato?: boolean
   note?: string
@@ -71,6 +81,10 @@ export interface Scelta {
   luogo?: string
   /** 26.11.25: confezioni scelte a mano, prodotto → formato → numero; assente = calcolo automatico. */
   conf?: Record<string, Record<string, number>>
+  /** 26.12.05: quantità reale dei prodotti a misura (peso dopo il taglio), nell'unità di vendita. */
+  qr?: Record<string, number>
+  /** 26.12.05: importo a mano per prodotto (centesimi): vince sul calcolo. */
+  ir?: Record<string, number>
   fonte?: 'manuale' | 'modulo' | 'predefinita' | 'copia'
 }
 /** Modifica di una scelta: null toglie la chiave (stessa regola del server). */
@@ -80,9 +94,14 @@ export interface Opzione { id: string; etichetta: string }
 /** 26.11.25: formato di confezione di un prodotto: tipo di Parametri e quanto contiene (nell'unità di vendita). */
 export interface Formato { id: string; tipo: string; q: number }
 export interface Prodotto {
-  id: string; tipologia: string; nome: string; prezzo: number; unita: 'pz' | 'cas' | 'kg' | 'lt'
-  contenuto: number | null; contenutoUm: 'lt' | 'kg'; max: number | null
+  /** 0032: `unita` e `contenutoUm` sono codici delle unità di Parametri (pz, cas, kg, lt, hg, g, cl, ml…). */
+  id: string; tipologia: string; nome: string; prezzo: number; unita: string
+  contenuto: number | null; contenutoUm: string; max: number | null
   confezioni: Formato[]
+  /** 26.12.05: a misura: la quantità vera si scrive dopo (pesatura) e l'importo segue. */
+  aMisura: boolean
+  /** 26.12.05: prezzo definitivo (fattura); null = vale il prezzo. */
+  prezzoDef: number | null
 }
 export interface Periodo { id: string; nome: string; dal: string; al: string; posti: number | null }
 export interface Articolo { id: string; nome: string; prezzo: number }
@@ -92,6 +111,8 @@ export interface Richiesta {
   id: string; persona: string; art: string; qta: number; dataRich: string
   stato: 'ATTESA' | 'CONSEGNATA' | 'ANNULLATA'; dataCons: string | null; modo: 'MANO' | 'EMAIL'
   pagato: boolean; sconto: ScontoPers | null; note: string
+  /** 0032: versato (null = mai scritto: vale «pagato») e restituito, in centesimi. */
+  versato?: number | null; reso?: number | null
 }
 
 export interface Iniziativa {
@@ -118,6 +139,8 @@ export interface QuotaSocio {
   importi: number[]; versatoUnica: number | null
   /** 0028: senza valore la quota è dovuta. Il motivo c'è solo per esente e non dovuta. */
   stato?: StatoQuota; motivo?: string
+  /** 0032: restituito a chi ha versato in più. */
+  reso?: number | null
 }
 
 /** Modello di esportazione salvato: colonne (in ordine), chi entra, formato. */
@@ -131,6 +154,8 @@ export interface Db {
   stati: StatoEvento[]
   /** 0031: tipi di confezione */
   confezioni: TipoConfezione[]
+  /** 0032: unità di misura */
+  unita: UnitaMisura[]
   tessera: ParametriTessera; extProssimo: number; famProssimo: number
   soci: Persona[]
   /** Indice per ID: le ricerche nelle tabelle grandi non scorrono l'elenco. */
@@ -147,6 +172,8 @@ export interface StatoApi {
   stati?: StatoEvento[]
   /** 0031 */
   confezioni?: TipoConfezione[]
+  /** 0032 */
+  unita?: UnitaMisura[]
   parametri: { tessera: ParametriTessera; extProssimo: number; famProssimo: number; prefissoTel?: string; modelliExport?: ModelloExport[] }
   soci: Persona[]
   iniziative: Array<Omit<Iniziativa, 'opzioni' | 'prodotti' | 'periodi' | 'articoli' | 'sconti' | 'scelte' | 'richieste'> & {
@@ -186,7 +213,7 @@ export interface Variazione {
 /** Testata dell'archivio (per mostrare cosa contiene prima di caricarlo). */
 export interface ArchivioTestata {
   formato: string; versione: number; app: string; ambiente: string; esportato: string; sezioni: SezioneLotto[]
-  sedi?: unknown[]; tabelle?: { tipi?: unknown[]; tipologie?: unknown[]; confezioni?: unknown[]; quoteAnno?: unknown[] }; soci?: unknown[]; quote?: unknown[]; eventi?: unknown[]
+  sedi?: unknown[]; tabelle?: { tipi?: unknown[]; tipologie?: unknown[]; confezioni?: unknown[]; unita?: unknown[]; quoteAnno?: unknown[] }; soci?: unknown[]; quote?: unknown[]; eventi?: unknown[]
 }
 
 const arr = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : [])
@@ -205,8 +232,8 @@ export function daStato(s: StatoApi): Db {
       ...resto,
       copiatoDa: i.copiatoDa ?? null,
       opzioni: arr<Opzione>(c['opzioni']),
-      // 26.11.25: i prodotti salvati prima non hanno i formati
-      prodotti: arr<Prodotto>(c['prodotti']).map(p => ({ ...p, confezioni: arr<Formato>(p.confezioni) })),
+      // 26.11.25: i prodotti salvati prima non hanno i formati; 26.12.05: né «a misura» né il prezzo definitivo
+      prodotti: arr<Prodotto>(c['prodotti']).map(p => ({ ...p, confezioni: arr<Formato>(p.confezioni), aMisura: !!p.aMisura, prezzoDef: p.prezzoDef ?? null })),
       periodi: arr<Periodo>(c['periodi']),
       articoli: arr<Articolo>(c['articoli']),
       sconti: (c['sconti'] && typeof c['sconti'] === 'object' ? c['sconti'] : {}) as Sconti,
@@ -215,8 +242,11 @@ export function daStato(s: StatoApi): Db {
       richieste: i.richieste.map(r => ({ ...r, sconto: (r.sconto ?? null) as ScontoPers | null })),
     }
   })
+  // 0032: le unità servono a leggere e a scrivere le quantità ovunque
+  const unita = s.unita?.length ? s.unita : [...UNITA_DI_SISTEMA]
+  registraUnita(unita)
   return {
-    sedi: s.sedi, tipi: s.tipi, tipologie: s.tipologie, stati: s.stati ?? STATI_DI_BASE, confezioni: s.confezioni ?? [],
+    sedi: s.sedi, tipi: s.tipi, tipologie: s.tipologie, stati: s.stati ?? STATI_DI_BASE, confezioni: s.confezioni ?? [], unita,
     prefissoTel: s.parametri.prefissoTel ?? '39', modelliExport: s.parametri.modelliExport ?? [],
     tessera: s.parametri.tessera, extProssimo: s.parametri.extProssimo, famProssimo: s.parametri.famProssimo,
     soci: s.soci, perId: new Map(s.soci.map(p => [p.id, p])),

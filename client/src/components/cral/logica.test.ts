@@ -559,3 +559,137 @@ test('confezioni di un prodotto al pezzo con un contenuto: si leggono nell\'unit
   // nel PDF la freccia delle righe per formato non diventa «?»
   assert.equal(testoPdf('↳ Sacco 2 kg'), '› Sacco 2 kg')
 })
+
+// ── 26.12.05: unità di misura, prezzo a misura, versato in parte o in più ──
+test('unità (0032): conversioni nella stessa grandezza, somme di pezzi, decimali dell\'unità', async () => {
+  const U = await import('./unita.ts')
+  U.registraUnita([{ id: 'q', nome: 'Quintale', simbolo: 'q', grandezza: 'MASSA', fattore: 100, decimali: 2, confezionabile: false, sistema: false, attiva: true, ordine: 9 },
+    { id: 'bott', nome: 'Bottiglia', simbolo: 'bott.', grandezza: 'CONTEGGIO', fattore: 1, decimali: 0, confezionabile: true, sistema: false, attiva: true, ordine: 10 }])
+  const kg = { unita: 'kg', contenuto: null, contenutoUm: 'lt' }
+  assert.deepEqual(U.leggiMisura('1,5', kg), { n: 1.5 })
+  assert.deepEqual(U.leggiMisura('500 g', kg), { n: 0.5 })
+  assert.deepEqual(U.leggiMisura('1,047+0,488', kg), { n: 1.535 })
+  assert.deepEqual(U.leggiMisura('1047 g + 488 g', kg), { n: 1.535 })
+  assert.deepEqual(U.leggiMisura('3 etti', kg), { n: 0.3 })
+  assert.deepEqual(U.leggiMisura('0,02 q', kg), { n: 2 })
+  assert.deepEqual(U.leggiMisura('', kg), { n: 0 })
+  assert.ok('errore' in U.leggiMisura('2 lt', kg))
+  assert.ok('errore' in U.leggiMisura('due', kg))
+  // all'etto: 1 kg = 10 hg; al grammo solo interi
+  assert.deepEqual(U.leggiMisura('1 kg', { ...kg, unita: 'hg' }), { n: 10 })
+  assert.ok('errore' in U.leggiMisura('0,5', { ...kg, unita: 'g' }))
+  // al pezzo con un contenuto: «2 kg» di castagne da 1 kg = 2 pezzi; 1,5 kg non fa pezzi interi
+  const pz = { unita: 'pz', contenuto: 1, contenutoUm: 'kg' }
+  assert.deepEqual(U.leggiMisura('2 kg', pz), { n: 2 })
+  assert.ok('errore' in U.leggiMisura('1,5 kg', pz))
+  assert.ok('errore' in U.leggiMisura('2 bott.', pz))
+  // come si stampano
+  assert.equal(U.fmtMisura(1.535, 'kg'), '1,535 kg')
+  assert.equal(U.fmtMisura(3, 'cas'), '3 cassette')
+  assert.equal(U.fmtMisura(1, 'cas'), '1 cassetta')
+  assert.equal(U.fmtMisura(2, 'pz'), '2')
+  assert.equal(U.fmtMisura(6, 'bott'), '6 bottiglie')
+  assert.equal(U.fattoreTra('g', 'hg'), 0.01)
+  assert.equal(U.fattoreTra('kg', 'lt'), null)
+  assert.equal(L.perUnita({ unita: 'hg' }), '/hg'); assert.equal(L.perUnita({ unita: 'cas' }), '/cassetta'); assert.equal(L.perUnita({ unita: 'pz' }), '')
+  assert.equal(L.conDecimali({ unita: 'q' }), true); assert.equal(L.conDecimali({ unita: 'bott' }), false)
+  assert.equal(L.fmtQ(1.0475), '1,048')
+  U.registraUnita([])
+})
+
+test('saldo (26.12.05): da pagare, in parte, saldato, in più, restituito; «+8» si somma', () => {
+  assert.equal(L.saldoDi(1800, 0).stato, 'DA_PAGARE')
+  assert.deepEqual(L.saldoDi(1800, 1000), { dovuto: 1800, versato: 1000, reso: 0, saldo: 800, stato: 'PARZIALE' })
+  assert.equal(L.saldoDi(1000, 1000).stato, 'SALDATO')
+  assert.deepEqual(L.saldoDi(1000, 1500), { dovuto: 1000, versato: 1500, reso: 0, saldo: -500, stato: 'IN_PIU' })
+  assert.equal(L.saldoDi(1000, 1500, 500).stato, 'RESTITUITO')
+  assert.equal(L.saldoDi(1000, 1500, 200).saldo, -300)
+  assert.equal(L.saldoDi(0, 0).stato, 'NULLA')
+  // annullato dopo aver pagato: in più
+  assert.equal(L.saldoDi(0, 1000).stato, 'IN_PIU')
+  assert.equal(L.testoSaldo(L.saldoDi(1800, 1000)), 'manca 8,00 €')
+  assert.equal(L.testoSaldo(L.saldoDi(1000, 1500)), 'in più 5,00 €')
+  assert.equal(L.testoSaldoBreve(L.saldoDi(1000, 1500)), 'in più 5,00')
+  assert.equal(L.leggiImporto('30', 1000), 3000)
+  assert.equal(L.leggiImporto('+8', 1000), 1800)
+  assert.equal(L.leggiImporto('+ 8,50', 1000), 1850)
+  assert.equal(L.leggiImporto('-5', 1000), 500)
+  assert.equal(L.leggiImporto('-20', 1000), null)
+  assert.equal(L.leggiImporto('', 1000), 0)
+  assert.equal(L.leggiImporto('abc', 1000), null)
+})
+
+test('ordini (26.12.05): a misura, prezzo definitivo, importo a mano; previsto e definitivo; versato e vecchio «pagato»', () => {
+  const pa = { id: 'PA', tipologia: 'TER', nome: 'Parmigiano', prezzo: 2500, unita: 'kg', contenuto: null, contenutoUm: 'kg', max: null, confezioni: [], aMisura: true, prezzoDef: null }
+  const ol = { id: 'OL', tipologia: 'TER', nome: 'Olio', prezzo: 900, unita: 'lt', contenuto: null, contenutoUm: 'lt', max: null, confezioni: [], aMisura: false, prezzoDef: null }
+  const ini = evento({ modalita: 'ORDINE', gruppi: ['SD', 'SE'], prodotti: [pa, ol], scelte: {
+    '090001': { q: { PA: 1.5 }, qr: { PA: 1.535 }, versato: 3000 },      // pesato: 38,38; versati 30 → manca 8,38
+    '090002': { q: { PA: 1, OL: 2 }, pagato: true },                     // da pesare: stima 25 + 18; il vecchio pagato = saldato
+    'EXT-0001': { q: { OL: 2 }, ir: { OL: 1700 }, versato: 2000 },       // importo a mano 17: in più 3
+  } })
+  const d = db()
+  assert.equal(L.importoRiga(ini, '090001', pa), 3838)
+  assert.equal(L.previstoRiga(ini, '090001', pa), 3750)
+  assert.equal(L.daPesare(ini, '090001', pa), false)
+  assert.equal(L.daPesare(ini, '090002', pa), true)
+  assert.equal(L.aStima(ini, '090002'), true)
+  assert.equal(L.importoRiga(ini, 'EXT-0001', ol), 1700)
+  assert.equal(L.totaleSocio(ini, '090002'), 4300)
+  assert.equal(L.versatoOrdine(d, ini, '090002'), 4300)
+  assert.equal(L.saldoOrdine(d, ini, '090001').saldo, 838)
+  assert.equal(L.saldoOrdine(d, ini, '090002').stato, 'SALDATO')
+  assert.equal(L.saldoOrdine(d, ini, 'EXT-0001').saldo, -300)
+  // la quantità reale solo per i prodotti a misura
+  assert.equal(L.importoRiga({ ...ini, scelte: { x: { q: { OL: 2 }, qr: { OL: 3 } } } }, 'x', ol), 1800)
+  // il vecchio «pagato» diventa versato prima del conguaglio
+  assert.deepEqual(L.fissaPagato(d, ini, '090002'), { versato: 4300, pagato: null })
+  assert.deepEqual(L.fissaPagato(d, ini, '090001'), {})
+  // prezzo definitivo: vale per tutti
+  const def = { ...ini, prodotti: [{ ...pa, prezzoDef: 2440 }, ol] }
+  assert.equal(L.importoRiga(def, '090001', def.prodotti[0]!), 3745)
+  assert.equal(L.conConguaglio(def), true)
+  assert.equal(L.conConguaglio({ prodotti: [ol] }), false)
+  const c = L.contiOrdine(d, ini)
+  assert.equal(c.totale, 3838 + 4300 + 1700)
+  assert.equal(c.previsto, 3750 + 4300 + 1800)
+  assert.equal(c.versato, 3000 + 4300 + 2000)
+  assert.equal(c.daIncassare, 838); assert.equal(c.inPiu, 300); assert.equal(c.daPesare, 1)
+  // colonne: con un peso scritto, accanto all'ordinato la colonna «reale»
+  const cols = L.colonneOrdine(ini, ['090001', '090002'])
+  assert.deepEqual(cols.map(x => L.chiaveColonna(x)), ['PA|', 'PA|Q', 'OL|'])
+  assert.equal(L.valoreColonna(ini, ['090001', '090002'], cols[1]!), 2.535)
+  assert.equal(L.sottoColonna({ confezioni: [] }, cols[1]!), 'reale kg')
+})
+
+test('report conguagli (26.12.05): solo chi ha un saldo, da dare e da restituire, con i totali', () => {
+  const ol = { id: 'OL', tipologia: 'TER', nome: 'Olio', prezzo: 900, unita: 'lt', contenuto: null, contenutoUm: 'lt', max: null, confezioni: [], aMisura: false, prezzoDef: null }
+  const ini = evento({ modalita: 'ORDINE', gruppi: ['SD'], prodotti: [ol], scelte: {
+    '090001': { q: { OL: 2 }, versato: 1000 }, '090002': { q: { OL: 1 }, versato: 1500, reso: 200 }, '090004': {},
+  } })
+  const d = db({ iniziative: [ini] })
+  const cfg: CfgReport = {
+    tipo: 'conguagli', ini: 'e1', sedi: [], origine: '', pred: false, tessera: false, consegnato: false, pagato: true, note: false, firma: false, colSoci: { sede: false, id: false, nom: true },
+    sedeScelte: false, ordinaPer: 'nom', paginaPerSede: false, soloMancanti: false, inclusiVuoti: false,
+    soloDaPagare: false, soloSaldo: false, includiTolte: false, presenze: false, aCarico: false, perRif: false, eta: false, anno: 2026, qmodo: '', mesi: false, statoRic: '',
+  }
+  const r = costruisciReport(d, cfg, '2026-12-05')
+  assert.deepEqual(r.intest, ['Nominativo', 'Dovuto €', 'Versato €', 'Restituito €', 'Da dare €', 'Da restituire €'])
+  assert.deepEqual(r.righe, [['BIANCHI Giulia', '9,00', '15,00', '2,00', '', '4,00'], ['ROSSI Luca', '18,00', '10,00', '', '8,00', ''], ['Totale', '27,00', '25,00', '2,00', '8,00', '4,00']])
+  // il foglio degli ordini: versato e saldo al posto di «Pagato»
+  const o = costruisciReport(d, { ...cfg, tipo: 'scelte' }, '2026-12-05')
+  assert.deepEqual(o.intest.slice(-3), ['Totale €', 'Versato €', 'Saldo'])
+  assert.deepEqual(o.righe[1]!.slice(-3), ['18,00', '10,00', 'manca 8,00'])
+})
+
+test('quote (26.12.05): importi a mano, unica soluzione in più, restituito', () => {
+  const vuota = { modo: 'UNICA' as const, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '' }
+  const a = quotaDopoModifica(vuota, { versatoUnica: 7000, pagataIl: '2026-02-01' }, 6000)
+  assert.equal(a.pagataIl, '2026-02-01'); assert.equal(a.versatoUnica, 7000)
+  assert.equal(quotaDopoModifica(a, { versatoUnica: 4000 }, 6000).pagataIl, null)
+  const r = quotaDopoModifica(a, { reso: 1000 }, 6000)
+  const d = db({ quote: { '2026': { '090001': r } } })
+  assert.equal(L.saldoQuota(d, 2026, SOCI[0]!).stato, 'RESTITUITO')
+  assert.equal(L.saldoQuota(db({ quote: { '2026': { '090001': a } } }), 2026, SOCI[0]!).saldo, -1000)
+  const m = quotaDopoModifica({ ...vuota, modo: 'MENSILE' }, { importi: [500, 400, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }, 6000)
+  assert.deepEqual(m.mesi.slice(0, 3), [true, false, false])
+})

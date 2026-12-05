@@ -181,7 +181,16 @@ const ERRORI: Record<string, string> = {
   OPZIONE_IN_USO: "Un'opzione tolta è già stata scelta.",
   PRODOTTO_IN_USO: 'Un prodotto tolto è già stato ordinato.',
   CONFEZIONE_IN_USO: 'Un formato di confezione tolto o cambiato è già stato scelto a mano da qualcuno.',
-  CONFEZIONI_NON_AMMESSE: 'I prodotti a cassetta non hanno confezioni.',
+  CONFEZIONI_NON_AMMESSE: "Con quest'unità di misura (es. a cassetta) il prodotto non ha confezioni.",
+  // 0032 · 26.12.05
+  UNITA_SCONOSCIUTA: "Unità di misura che non c'è in Parametri (o che non si misura, per il contenuto).",
+  UNITA_IN_USO: "Unità in uso negli eventi: grandezza e fattore non cambiano, i decimali non diminuiscono. Se ne crea un'altra.",
+  UNITA_DI_SISTEMA: 'Unità di partenza: si può rinominare, ma non disattivare né cambiare grandezza o fattore.',
+  UNITA_NON_TROVATA: 'Unità di misura non trovata.',
+  A_MISURA_NON_AMMESSO: 'A misura solo i prodotti venduti a peso, a volume o a lunghezza.',
+  NON_A_MISURA: 'La quantità reale si scrive solo per i prodotti a misura.',
+  NON_ORDINATO: 'Peso o importo a mano per un prodotto che la persona non ha ordinato.',
+  MISURA_IN_USO: 'Un prodotto con dei pesi già scritti resta a misura.',
   CONFEZIONE_SCONOSCIUTA: "Formato di confezione non previsto dal prodotto.",
   CONFEZIONI_NON_TORNANO: 'Le confezioni non fanno la quantità ordinata.',
   CONFEZIONE_NON_TROVATA: 'Confezione non trovata: ricarica la pagina.',
@@ -246,7 +255,7 @@ export interface CralCtx {
   /** Modifica di una scelta, subito a video e poi sul server. */
   scelta: (iniziativa: string, socio: string, patch: PatchScelta, fonte?: 'manuale' | 'modulo' | 'predefinita' | 'copia') => void
   /** Modifica di una richiesta di biglietti, subito a video e poi sul server. */
-  richiesta: (iniziativa: string, rid: string, patch: Partial<Pick<Richiesta, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note'>>) => Promise<boolean>
+  richiesta: (iniziativa: string, rid: string, patch: Partial<Pick<Richiesta, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note' | 'versato' | 'reso'>>) => Promise<boolean>
   /** Modifica della quota di un socio, subito a video e poi sul server. */
   quota: (anno: number, socio: string, prima: QuotaSocio, patch: Partial<QuotaSocio>) => void
 }

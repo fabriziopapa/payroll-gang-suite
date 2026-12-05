@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {
   abbina, allineaQuoteSchema, applicaSconto, azioneVietata, azioniScelta, baseTessera, confezioniUsate, copiaEventoSchema, erroreLuogo, PERMESSI_REGOLA, statoEventoSchema, configSchema, erroreAllinea, erroreDati, erroreIniziativa, formatTessera, iniziativaSchema,
   numeroTessera, prossimoDopo, quotaDopoModifica, rataMese, sceltaSchema, versato, spezzaNominativo, tesseraDaFile, tesseraNelFormato, tesseraRiammissione, unisciDati, usiTolti,
-  type AnagraficaCral, type ParametriTessera,
+  UNITA_DI_SISTEMA, erroreModificaUnita, misureUsate, unitaSchema, unitaUsate,
+  type AnagraficaCral, type ParametriTessera, type UnitaMisura,
 } from './cral.js'
 
 const T: ParametriTessera = { formato: 'NUM', prefisso: 'CRAL-', cifre: 4, prossimo: 56, riammissione: 'NUOVO', sepSuffisso: '/', cifreSuffisso: 2, vincolante: false }
@@ -300,4 +301,114 @@ test('confezioni a mano: un formato usato non si toglie e non cambia misura', ()
   assert.equal(usiTolti(senza([{ id: 'F1', tipo: 'PAC', q: 1 }, { id: 'F2', tipo: 'SAC', q: 2 }, { id: 'F3', tipo: 'SAC', q: 5 }]), usi), null)
   // config letta dal database prima della 26.11.25 (senza formati): nessun uso
   assert.equal(confezioniUsate([{ conf: { CA: { F1: 1 } } }], { ...cConf, prodotti: [{ ...cConf.prodotti[0]!, confezioni: undefined as never }] }).size, 0)
+})
+
+// ── Unità di misura (0032) ───────────────────────────────────
+const BOTT: UnitaMisura = { id: 'bott', nome: 'Bottiglia', simbolo: 'bott.', grandezza: 'CONTEGGIO', fattore: 1, decimali: 0, confezionabile: true, sistema: false, attiva: true, ordine: 9 }
+const Q: UnitaMisura = { id: 'q', nome: 'Quintale', simbolo: 'q', grandezza: 'MASSA', fattore: 100, decimali: 2, confezionabile: false, sistema: false, attiva: true, ordine: 10 }
+const UNITA = [...UNITA_DI_SISTEMA, BOTT, Q]
+const baseEv = { tipo: 'VEN', titolo: 'Formaggi', anno: 2026, data: '2026-12-18', scadenza: null, stato: 'BOZZA', modalita: 'ORDINE', modoPart: 'GRUPPI', gruppi: ['SD'], sedi: [], predefinita: null, fornitore: '', pagamento: '', note: '', quota: 0 }
+const evU = (x: Record<string, unknown>) => iniziativaSchema.parse({ ...baseEv, config: { prodotti: [{ id: 'P', tipologia: 'TER', nome: 'Parmigiano', prezzo: 2500, unita: 'kg', ...x }] } })
+
+test('unità (0032): i codici di prima restano validi, le nuove si usano, le sconosciute no', () => {
+  assert.equal(erroreIniziativa(evU({})), null)
+  assert.equal(erroreIniziativa(evU({ unita: 'hg' })), null)
+  assert.equal(erroreIniziativa(evU({ unita: 'bott' })), 'UNITA_SCONOSCIUTA')
+  assert.equal(erroreIniziativa(evU({ unita: 'bott' }), UNITA), null)
+  assert.equal(erroreIniziativa(evU({ unita: 'q', confezioni: [{ id: 'F', tipo: 'SAC', q: 1 }] }), UNITA), 'CONFEZIONI_NON_AMMESSE')
+  // il contenuto di un pezzo si misura: in bottiglie no, in cl sì
+  assert.equal(erroreIniziativa(evU({ unita: 'pz', contenuto: 75, contenutoUm: 'cl' }), UNITA), null)
+  assert.equal(erroreIniziativa(evU({ unita: 'pz', contenuto: 6, contenutoUm: 'bott' }), UNITA), 'UNITA_SCONOSCIUTA')
+  assert.throws(() => evU({ unita: 'KG' }))
+  // decimali dall'unità: al grammo e in bottiglie interi, all'etto due decimali
+  const c = configSchema.parse({ prodotti: [{ id: 'G', tipologia: 'T', nome: 'x', prezzo: 1, unita: 'g' }, { id: 'B', tipologia: 'T', nome: 'y', prezzo: 1, unita: 'bott' }, { id: 'H', tipologia: 'T', nome: 'z', prezzo: 1, unita: 'hg' }] })
+  assert.equal(erroreDati({ q: { G: 500.5 } }, c, UNITA), 'QUANTITA_NON_INTERA')
+  assert.equal(erroreDati({ q: { B: 2.5 } }, c, UNITA), 'QUANTITA_NON_INTERA')
+  assert.equal(erroreDati({ q: { H: 2.5, G: 500, B: 6 } }, c, UNITA), null)
+  assert.deepEqual([...unitaUsate(evU({ unita: 'pz', contenuto: 75, contenutoUm: 'cl' }).config)].sort(), ['cl', 'pz'])
+  assert.deepEqual([...unitaUsate(evU({ unita: 'pz', contenutoUm: 'cl' }).config)], ['pz'])
+})
+
+test('unità (0032): in Parametri; una in uso non cambia grandezza, fattore né decimali in meno', () => {
+  assert.ok(unitaSchema.safeParse({ nome: 'Quintale', simbolo: 'q', grandezza: 'MASSA', fattore: 100, decimali: 2, confezionabile: false }).success)
+  assert.ok(!unitaSchema.safeParse({ nome: 'Quintale', simbolo: 'q1', grandezza: 'MASSA', fattore: 100, decimali: 2, confezionabile: false }).success)
+  assert.ok(!unitaSchema.safeParse({ nome: 'X', simbolo: 'x', grandezza: 'PESO', fattore: 1, decimali: 0, confezionabile: true }).success)
+  assert.ok(!unitaSchema.safeParse({ nome: 'X', simbolo: 'x', grandezza: 'MASSA', fattore: 0, decimali: 0, confezionabile: true }).success)
+  const d = { nome: Q.nome, simbolo: Q.simbolo, grandezza: Q.grandezza, fattore: Q.fattore, decimali: Q.decimali, confezionabile: Q.confezionabile }
+  assert.equal(erroreModificaUnita(Q, { ...d, nome: 'Quintali' }, true), null)
+  assert.equal(erroreModificaUnita(Q, { ...d, fattore: 1000 }, true), 'UNITA_IN_USO')
+  assert.equal(erroreModificaUnita(Q, { ...d, decimali: 1 }, true), 'UNITA_IN_USO')
+  assert.equal(erroreModificaUnita(Q, { ...d, decimali: 3 }, true), null)
+  assert.equal(erroreModificaUnita(Q, { ...d, fattore: 1000 }, false), null)
+  const kg = UNITA_DI_SISTEMA.find(u => u.id === 'kg')!
+  assert.equal(erroreModificaUnita(kg, { nome: 'Chilo', simbolo: 'kg', grandezza: 'MASSA', fattore: 1, decimali: 3, confezionabile: true }, false), null)
+  assert.equal(erroreModificaUnita(kg, { nome: 'Chilo', simbolo: 'kg', grandezza: 'VOLUME', fattore: 1, decimali: 3, confezionabile: true }, false), 'UNITA_DI_SISTEMA')
+})
+
+// ── Prezzo a misura e definitivo (26.12.05) ──────────────────
+const cMis = configSchema.parse({ prodotti: [
+  { id: 'PA', tipologia: 'TER', nome: 'Parmigiano', prezzo: 2500, unita: 'kg', aMisura: true, prezzoDef: 2440, confezioni: [{ id: 'F5', tipo: 'PEZ', q: 0.5 }, { id: 'F1', tipo: 'PEZ', q: 1 }] },
+  { id: 'OL', tipologia: 'OLI', nome: 'Olio', prezzo: 900, unita: 'lt' },
+] })
+
+test('a misura (26.12.05): la config porta a misura e prezzo definitivo; solo a peso, volume o lunghezza', () => {
+  assert.equal(cMis.prodotti[1]!.aMisura, false)
+  assert.equal(cMis.prodotti[1]!.prezzoDef, null)
+  assert.equal(erroreIniziativa(evU({ aMisura: true })), null)
+  assert.equal(erroreIniziativa(evU({ unita: 'pz', aMisura: true })), 'A_MISURA_NON_AMMESSO')
+  // prezzo definitivo anche senza «a misura» (una fattura con un prezzo diverso)
+  assert.equal(erroreIniziativa(evU({ unita: 'pz', prezzoDef: 120 })), null)
+})
+
+test('a misura (26.12.05): quantità reale solo dei prodotti a misura, importo a mano di tutti, e solo se ordinati', () => {
+  assert.equal(erroreDati({ q: { PA: 1.5 }, qr: { PA: 1.535 } }, cMis), null)
+  assert.equal(erroreDati({ q: { OL: 2 }, qr: { OL: 2.1 } }, cMis), 'NON_A_MISURA')
+  assert.equal(erroreDati({ q: { OL: 2 }, ir: { OL: 1700 } }, cMis), null)
+  assert.equal(erroreDati({ q: { OL: 2 }, qr: { PA: 1 } }, cMis), 'NON_ORDINATO')
+  assert.equal(erroreDati({ q: { PA: 1 }, ir: { XX: 1 } }, cMis), 'PRODOTTO_SCONOSCIUTO')
+  assert.throws(() => sceltaSchema.parse({ qr: { PA: 0 } }))
+  assert.throws(() => sceltaSchema.parse({ ir: { PA: 1.5 } }))
+  // se l'ordine del prodotto sparisce, spariscono quantità reale e importo a mano
+  const prima = sceltaSchema.parse({ q: { PA: 1, OL: 2 }, qr: { PA: 1.04 }, ir: { OL: 1700 } })
+  assert.deepEqual(unisciDati(prima, sceltaSchema.parse({ versato: 3000 })).qr, { PA: 1.04 })
+  const dopo = unisciDati(prima, sceltaSchema.parse({ q: { PA: 1 } }))
+  assert.deepEqual(dopo.qr, { PA: 1.04 }); assert.equal(dopo.ir, undefined)
+  assert.equal(unisciDati(prima, sceltaSchema.parse({ qr: null })).qr, undefined)
+  // l'importo a mano può essere zero (omaggio)
+  assert.deepEqual(unisciDati(prima, sceltaSchema.parse({ ir: { OL: 0 } })).ir, { OL: 0 })
+})
+
+test('versato, restituito, pesi (26.12.05): sono gestione, permessi a raccolta chiusa', () => {
+  assert.deepEqual([...azioniScelta({ q: { PA: 1 } }, { q: { PA: 1 }, versato: 2500, reso: 100, qr: { PA: 1.1 }, ir: { PA: 2700 } })], ['gestione'])
+  assert.equal(azioneVietata('RACCOLTA_CHIUSA', ['gestione']), null)
+  assert.equal(azioneVietata('CONCLUSO', ['gestione']), 'gestione')
+})
+
+test('a misura (26.12.05): un prodotto con pesi scritti non smette di essere a misura', () => {
+  const misure = misureUsate([{ qr: { PA: 1.1 } }, {}, { qr: {} }])
+  assert.deepEqual([...misure], ['PA'])
+  const usi = { opz: new Set<string>(), prodotti: new Set(['PA']), periodi: new Set<string>(), articoli: new Set<string>(), misure }
+  assert.equal(usiTolti(cMis, usi), null)
+  assert.equal(usiTolti({ ...cMis, prodotti: cMis.prodotti.map(p => ({ ...p, aMisura: false })) }, usi), 'MISURA_IN_USO')
+  // il prezzo definitivo si cambia liberamente
+  assert.equal(usiTolti({ ...cMis, prodotti: cMis.prodotti.map(p => ({ ...p, prezzoDef: null })) }, usi), null)
+})
+
+test('quote (26.12.05): unica soluzione a mano, anche parziale o in più, e restituito', () => {
+  const vuota = { modo: 'UNICA' as const, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '' }
+  // versa 10 su 15: non è pagata, resta il versato
+  const a = quotaDopoModifica(vuota, { versatoUnica: 1000 }, 1500)
+  assert.equal(a.versatoUnica, 1000); assert.equal(a.pagataIl, null); assert.equal(versato(a), 1000)
+  // versa 18 su 15 con la data: pagata, versato 18
+  const b = quotaDopoModifica(vuota, { versatoUnica: 1800, pagataIl: '2026-02-15' }, 1500)
+  assert.equal(b.pagataIl, '2026-02-15'); assert.equal(b.versatoUnica, 1800)
+  // scende sotto la quota: la data va via
+  assert.equal(quotaDopoModifica(b, { versatoUnica: 1400 }, 1500).pagataIl, null)
+  assert.equal(quotaDopoModifica(b, { versatoUnica: 0 }, 1500).versatoUnica, null)
+  // restituiti 3
+  assert.equal(quotaDopoModifica(b, { reso: 300 }, 1500).reso, 300)
+  assert.equal(quotaDopoModifica({ ...b, reso: 300 }, { reso: 0 }, 1500).reso, null)
+  // rate scritte a mano: anche in più della rata
+  const m = quotaDopoModifica({ ...vuota, modo: 'MENSILE' }, { importi: [500, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }, 1200)
+  assert.deepEqual(m.mesi.slice(0, 3), [true, true, false]); assert.equal(versato(m), 700)
 })

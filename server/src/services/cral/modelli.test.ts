@@ -73,3 +73,16 @@ test('Esporta elenco (26.11.23.1): sede di lavoro e sede di consegna dell\'event
   // fuori da un evento la sede di consegna è la sede di lavoro
   assert.match(elencoSoci(p, col(['sedeConsegna']), st, 'csv', ';', 'Prova').toString('utf8'), /\r\nS1\r\nS1\r\n$/)
 })
+
+test('T8 (26.12.05): pesi e importi definitivi; con i partecipanti, l\'ordinato già scritto', () => {
+  const ev = {
+    titolo: 'Formaggi', modalita: 'ORDINE',
+    config: { prodotti: [{ id: 'PA', tipologia: 'TER', nome: 'Parmigiano', unita: 'kg', max: null, aMisura: true }, { id: 'OL', tipologia: 'OLI', nome: 'Olio', unita: 'lt', max: null }] },
+    scelte: { '090001': { q: { PA: 1.5 } }, '090002': { q: { OL: 2 } } },
+  } as unknown as CralIniziativaRow
+  const m = costruisciModello('T8', st, ev, persone, 2026)
+  assert.deepEqual(m.fogli[0]!.intest, ['ID', 'Nominativo', 'TER - Parmigiano · ordinato (kg)', 'TER - Parmigiano · reale (kg)', 'TER - Parmigiano · €', 'Olio - Olio · €', 'Versato'])
+  assert.deepEqual(m.fogli[0]!.righe[0], ['090001', 'ROSSI Maria', '1,5', '', '', '', ''])
+  assert.deepEqual(m.fogli[0]!.righe[1], ['090002', 'VERDI Luca', '', '', '', '', ''])
+  for (const f of m.fogli) for (const r of f.righe) assert.equal(r.length, f.intest.length, f.nome)
+})

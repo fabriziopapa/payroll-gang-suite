@@ -891,6 +891,8 @@ export interface CralTipoRow { id: string; nome: string; colore: string; pagamen
 export interface CralTipologiaRow { id: string; nome: string; attiva: boolean; ordine: number }
 /** 0031: tipo di confezione (Sacco, Pacco, Latta…). */
 export interface CralConfezioneRow { id: string; nome: string; attiva: boolean; ordine: number }
+/** 0032: unita' di misura (Parametri). */
+export type CralUnitaRow = import('../lib/cral.js').UnitaMisura
 /** 0030: stato di un evento, con la regola (fra sei fisse) che decide cosa si puo' fare. */
 export type CralRegolaStato = 'PREPARAZIONE' | 'RACCOLTA' | 'RACCOLTA_CHIUSA' | 'SOSPESO' | 'CONCLUSO' | 'ANNULLATO'
 export interface CralStatoEventoRow { id: string; nome: string; colore: string; regola: CralRegolaStato; attivo: boolean; ordine: number }
@@ -926,6 +928,8 @@ export interface CralRichiestaRow {
   id: string; persona: string; art: string; qta: number; dataRich: string
   stato: 'ATTESA' | 'CONSEGNATA' | 'ANNULLATA'; dataCons: string | null; modo: 'MANO' | 'EMAIL'
   pagato: boolean; sconto: unknown; note: string
+  /** 0032: centesimi versati (null = mai scritto: vale «pagato») e restituiti. */
+  versato: number | null; reso: number | null
 }
 export interface CralIniziativaRow {
   id: string; tipo: string; titolo: string; anno: number; data: string; scadenza: string | null
@@ -950,6 +954,8 @@ export interface CralQuotaRow {
   importi: number[]; versatoUnica: number | null
   /** 0028: stato della quota e motivo (vuoto quando e' dovuta). */
   stato: CralStatoQuota; motivo: string
+  /** 0032: restituito a chi ha versato in piu'. */
+  reso: number | null
 }
 /** Una riga di «Allinea soci»: lo stato che la quota del socio deve avere in quell'anno. */
 export interface CralVoceAllinea { socio: string; stato: CralStatoQuota; motivo: string }
@@ -959,6 +965,8 @@ export interface CralStato {
   stati: CralStatoEventoRow[]
   /** 0031 */
   confezioni: CralConfezioneRow[]
+  /** 0032 */
+  unita: CralUnitaRow[]
   soci: CralSocioRow[]; iniziative: CralIniziativaRow[]
   quoteAnno: Array<{ anno: number; importo: number }>
   quote: Record<string, Record<string, CralQuotaRow>>
@@ -1056,6 +1064,11 @@ export interface ICralRepository {
   /** 0031: tipi di confezione (Parametri). Uno in uso non si cancella: si disattiva. */
   creaConfezione(nome: string): Promise<CralConfezioneRow>
   aggiornaConfezione(id: string, patch: { nome?: string; attiva?: boolean }): Promise<CralConfezioneRow | null>
+  /** 0032: unita' di misura (Parametri). Una in uso non si cancella: si disattiva; grandezza e fattore restano. */
+  unitaElenco(): Promise<CralUnitaRow[]>
+  creaUnita(u: import('../lib/cral.js').UnitaInput): Promise<CralUnitaRow>
+  /** null = non c'e'; stringa = errore (UNITA_IN_USO, UNITA_DI_SISTEMA). */
+  aggiornaUnita(id: string, patch: Partial<import('../lib/cral.js').UnitaInput> & { attiva?: boolean }): Promise<CralUnitaRow | string | null>
   /** 0030: stati degli eventi (Parametri). Uno stato in uso non si cancella: si disattiva. */
   creaStatoEvento(s: { nome: string; colore: string; regola: CralRegolaStato }): Promise<CralStatoEventoRow>
   aggiornaStatoEvento(id: string, patch: { nome?: string; colore?: string; regola?: CralRegolaStato; attivo?: boolean }): Promise<CralStatoEventoRow | null>
@@ -1095,7 +1108,7 @@ export interface ICralRepository {
   salvaScelte(id: string, voci: Array<{ socio: string; dati: Record<string, unknown>; fonte: string }>, userId: string | null): Promise<number>
   creaCarico(id: string, c: { art: string; qta: number; data: string; note: string }, userId: string | null): Promise<CralCaricoRow>
   creaRichiesta(id: string, r: { persona: string; art: string; qta: number; dataRich: string; modo: 'MANO' | 'EMAIL'; note: string }, userId: string | null): Promise<CralRichiestaRow>
-  aggiornaRichiesta(id: string, rid: string, patch: Partial<Pick<CralRichiestaRow, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note'>>, userId: string | null): Promise<CralRichiestaRow | null>
+  aggiornaRichiesta(id: string, rid: string, patch: Partial<Pick<CralRichiestaRow, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note' | 'versato' | 'reso'>>, userId: string | null): Promise<CralRichiestaRow | null>
 
   salvaQuotaAnno(anno: number, importo: number, userId: string | null): Promise<void>
   /** null = anno non impostato; 'QUOTA_NON_DOVUTA' = la quota e' esente o non dovuta e si prova a registrare un pagamento. */

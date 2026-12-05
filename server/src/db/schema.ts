@@ -18,6 +18,7 @@ import {
   timestamp,
   date,
   jsonb,
+  numeric,
   text,
   uniqueIndex,
   index,
@@ -668,6 +669,20 @@ export const cralConfezioni = pgTable('cral_confezioni', {
   ordine: integer('ordine').notNull().default(0),
 })
 
+// 0032: unita' di misura (Parametri). fattore = quanto vale rispetto all'unita' base della grandezza (kg, l, m)
+export const cralUnita = pgTable('cral_unita', {
+  id:             varchar('id', { length: 8 }).primaryKey(),
+  nome:           varchar('nome', { length: 40 }).notNull(),
+  simbolo:        varchar('simbolo', { length: 12 }).notNull(),
+  grandezza:      varchar('grandezza', { length: 10 }).notNull(),
+  fattore:        numeric('fattore', { precision: 16, scale: 6 }).notNull().default('1'),
+  decimali:       smallint('decimali').notNull().default(0),
+  confezionabile: boolean('confezionabile').notNull().default(true),
+  sistema:        boolean('sistema').notNull().default(false),
+  attiva:         boolean('attiva').notNull().default(true),
+  ordine:         integer('ordine').notNull().default(0),
+})
+
 export const cralSoci = pgTable('cral_soci', {
   id:           varchar('id', { length: 12 }).primaryKey(),
   tipo:         varchar('tipo', { length: 3 }).notNull(),
@@ -803,6 +818,9 @@ export const cralRichieste = pgTable('cral_richieste', {
   modo:          varchar('modo', { length: 5 }).notNull().default('MANO'),
   pagato:        boolean('pagato').notNull().default(false),
   sconto:        jsonb('sconto'),
+  // 0032: centesimi versati (null = mai scritto: vale «pagato») e restituiti
+  versato:       integer('versato'),
+  reso:          integer('reso'),
   note:          varchar('note', { length: 300 }).notNull().default(''),
   createdBy:     uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   updatedBy:     uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
@@ -830,6 +848,8 @@ export const cralQuote = pgTable('cral_quote', {
   // 0028: DOVUTA | ESENTE | NON_DOVUTA, col motivo (vuoto quando e' dovuta)
   stato:     varchar('stato', { length: 10 }).notNull().default('DOVUTA'),
   motivo:    varchar('motivo', { length: 200 }).notNull().default(''),
+  // 0032: centesimi restituiti a chi ha versato in piu'
+  reso:      integer('reso'),
   updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.anno, t.socioId] })])

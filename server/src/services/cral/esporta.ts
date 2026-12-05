@@ -136,7 +136,7 @@ export function foglioQuote(anno: number, imp: number, righe: Array<{ s: CralSoc
   const e = (c: number | null | undefined) => (c ? c / 100 : '')
   const dati = [...righe].sort((a, b) => `${a.s.cognome} ${a.s.nome}`.localeCompare(`${b.s.cognome} ${b.s.nome}`, 'it')).map(({ s, q }) => {
     const v = q.importi.reduce((a, x) => a + x, 0) + (q.versatoUnica ?? 0)
-    return [s.id, s.tessera, s.cognome, s.nome, gma(s.nascita), anno, MODO_TESTO[q.modo], ...q.importi.map(e), e(q.versatoUnica), gma(q.pagataIl), v / 100, (imp - v) / 100, q.note]
+    return [s.id, s.tessera, s.cognome, s.nome, gma(s.nascita), anno, MODO_TESTO[q.modo], ...q.importi.map(e), e(q.versatoUnica), gma(q.pagataIl), v / 100, (imp - v + (q.reso ?? 0)) / 100, q.note]
   })
   const wb = XLSX.utils.book_new()
   const ws = XLSX.utils.aoa_to_sheet([[...COLONNE_T7], ...dati])

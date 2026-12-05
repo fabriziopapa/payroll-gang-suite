@@ -57,6 +57,64 @@ export function applicaSconto(lordo: number, sc: ScontoRegola | ScontoPersonale 
   return sc.tipo === '%' ? Math.round(lordo * (100 - sc.val) / 100) : Math.max(0, lordo - sc.val * n)
 }
 
+// ── Unita' di misura (0032) ──────────────────────────────────
+/**
+ * Le unita' stanno in Parametri (cral_unita). Ognuna ha una grandezza e il fattore rispetto all'unita'
+ * base della sua grandezza (kg per la massa, litro per il volume, metro per la lunghezza): fra unita'
+ * della stessa grandezza si converte (500 g = 0,5 kg = 5 hg). Le unita' a conteggio (pezzo, cassetta,
+ * bottiglia…) non si convertono fra loro. I decimali dicono quante cifre dopo la virgola si accettano:
+ * 0 = solo numeri interi.
+ */
+export const GRANDEZZE = ['MASSA', 'VOLUME', 'LUNGHEZZA', 'CONTEGGIO'] as const
+export type Grandezza = typeof GRANDEZZE[number]
+export interface UnitaMisura {
+  id: string; nome: string; simbolo: string; grandezza: Grandezza; fattore: number; decimali: number
+  confezionabile: boolean; sistema: boolean; attiva: boolean; ordine: number
+}
+/** Le unita' di partenza (le stesse della migrazione 0032): pz, cas, kg e lt sono i codici che le config di prima usano gia'. */
+export const UNITA_DI_SISTEMA: readonly UnitaMisura[] = [
+  { id: 'pz',  nome: 'Pezzo',       simbolo: 'pz',       grandezza: 'CONTEGGIO', fattore: 1,     decimali: 0, confezionabile: true,  sistema: true, attiva: true, ordine: 1 },
+  { id: 'cas', nome: 'Cassetta',    simbolo: 'cassetta', grandezza: 'CONTEGGIO', fattore: 1,     decimali: 0, confezionabile: false, sistema: true, attiva: true, ordine: 2 },
+  { id: 'kg',  nome: 'Chilogrammo', simbolo: 'kg',       grandezza: 'MASSA',     fattore: 1,     decimali: 3, confezionabile: true,  sistema: true, attiva: true, ordine: 3 },
+  { id: 'hg',  nome: 'Etto',        simbolo: 'hg',       grandezza: 'MASSA',     fattore: 0.1,   decimali: 2, confezionabile: true,  sistema: true, attiva: true, ordine: 4 },
+  { id: 'g',   nome: 'Grammo',      simbolo: 'g',        grandezza: 'MASSA',     fattore: 0.001, decimali: 0, confezionabile: true,  sistema: true, attiva: true, ordine: 5 },
+  { id: 'lt',  nome: 'Litro',       simbolo: 'lt',       grandezza: 'VOLUME',    fattore: 1,     decimali: 3, confezionabile: true,  sistema: true, attiva: true, ordine: 6 },
+  { id: 'cl',  nome: 'Centilitro',  simbolo: 'cl',       grandezza: 'VOLUME',    fattore: 0.01,  decimali: 1, confezionabile: true,  sistema: true, attiva: true, ordine: 7 },
+  { id: 'ml',  nome: 'Millilitro',  simbolo: 'ml',       grandezza: 'VOLUME',    fattore: 0.001, decimali: 0, confezionabile: true,  sistema: true, attiva: true, ordine: 8 },
+]
+export const ID_UNITA = z.string().regex(/^[a-z0-9]{1,8}$/)
+/** Un'unita' nuova o modificata in Parametri. */
+export const unitaSchema = z.object({
+  nome:           riga(40, 1),
+  simbolo:        riga(12, 1).refine(s => !/\d/.test(s), 'il simbolo non ha cifre'),
+  grandezza:      z.enum(GRANDEZZE),
+  fattore:        z.number().positive().max(1_000_000),
+  decimali:       z.number().int().min(0).max(3),
+  confezionabile: z.boolean(),
+}).strict()
+export type UnitaInput = z.infer<typeof unitaSchema>
+/** Massa, volume e lunghezza si misurano (e si pesano); il conteggio no. */
+export const misurabile = (u: Pick<UnitaMisura, 'grandezza'>): boolean => u.grandezza !== 'CONTEGGIO'
+export const unitaDi = (id: string, elenco: readonly UnitaMisura[] = UNITA_DI_SISTEMA): UnitaMisura | undefined =>
+  elenco.find(u => u.id === id) ?? UNITA_DI_SISTEMA.find(u => u.id === id)
+/** Decimali ammessi da un'unita'; una sconosciuta (archivio di un'altra installazione) non ne vieta. */
+export const decimaliUnita = (id: string, elenco: readonly UnitaMisura[] = UNITA_DI_SISTEMA): number => unitaDi(id, elenco)?.decimali ?? 3
+/**
+ * Un'unita' in uso negli eventi non cambia grandezza ne' fattore: le quantita' salvate sono numeri in
+ * quell'unita'. Ritorna l'errore o null.
+ */
+export function erroreModificaUnita(prima: UnitaMisura, dopo: UnitaInput, inUso: boolean): string | null {
+  if (prima.sistema && (dopo.grandezza !== prima.grandezza || Math.abs(dopo.fattore - prima.fattore) > 1e-9)) return 'UNITA_DI_SISTEMA'
+  if (inUso && (dopo.grandezza !== prima.grandezza || Math.abs(dopo.fattore - prima.fattore) > 1e-9 || dopo.decimali < prima.decimali)) return 'UNITA_IN_USO'
+  return null
+}
+/** Codici di unita' usati dalla config di un evento (vendita e contenuto). */
+export function unitaUsate(c: { prodotti?: Array<{ unita: string; contenuto?: number | null; contenutoUm?: string }> } | null | undefined): Set<string> {
+  const out = new Set<string>()
+  for (const p of c?.prodotti ?? []) { out.add(p.unita); if (p.contenuto && p.contenutoUm) out.add(p.contenutoUm) }
+  return out
+}
+
 // ── Config dell'evento ───────────────────────────────────────
 export const configSchema = z.object({
   opzioni: z.array(z.object({ id: ID_LOC, etichetta: riga(120, 1) })).max(30).default([]),
@@ -65,10 +123,10 @@ export const configSchema = z.object({
     tipologia:   z.string().max(10),
     nome:        riga(120, 1),
     prezzo:      CENT,
-    // 26.11.25: «al litro» (decimali come al kg)
-    unita:       z.enum(['pz', 'cas', 'kg', 'lt']),
+    // 0032: codice di un'unita' di Parametri (pz, cas, kg, lt come prima, piu' quelle aggiunte)
+    unita:       ID_UNITA,
     contenuto:   z.number().positive().max(100_000).nullable().default(null),
-    contenutoUm: z.enum(['lt', 'kg']).default('lt'),
+    contenutoUm: ID_UNITA.default('lt'),
     max:         z.number().int().positive().max(100_000).nullable().default(null),
     /**
      * 26.11.25: formati di confezione (es. sacco da 2 kg): tipo di Parametri e quanto contiene,
@@ -79,6 +137,10 @@ export const configSchema = z.object({
       tipo: z.string().regex(/^[A-Z0-9]{1,10}$/),
       q:    z.number().positive().max(100_000),
     }).strict()).max(10).default([]),
+    /** 26.12.05: prezzo a misura: la quantita' vera (peso dopo il taglio, litri) si scrive dopo, e l'importo segue. */
+    aMisura:     z.boolean().default(false),
+    /** 26.12.05: prezzo definitivo (fattura del fornitore), nell'unita' di vendita; null = vale il prezzo. */
+    prezzoDef:   CENT.nullable().default(null),
   })).max(100).default([]),
   periodi: z.array(z.object({
     id:    ID_LOC,
@@ -116,8 +178,11 @@ export const iniziativaSchema = z.object({
 }).strict()
 export type IniziativaInput = z.infer<typeof iniziativaSchema>
 
-/** Coerenza fra modalita' e config: le stesse regole della maschera. null = va bene. */
-export function erroreIniziativa(i: IniziativaInput): string | null {
+/**
+ * Coerenza fra modalita' e config: le stesse regole della maschera. null = va bene. `unita`: le unita'
+ * di Parametri (0032); un prodotto deve usarne una che c'e'.
+ */
+export function erroreIniziativa(i: IniziativaInput, unita: readonly UnitaMisura[] = UNITA_DI_SISTEMA): string | null {
   const c = i.config
   const unici = (xs: Array<{ id: string }>) => new Set(xs.map(x => x.id)).size === xs.length
   if (![c.opzioni, c.prodotti, c.periodi, c.articoli].every(unici)) return 'ID_RIPETUTI'
@@ -130,8 +195,16 @@ export function erroreIniziativa(i: IniziativaInput): string | null {
     case 'ORDINE':
       if (!c.prodotti.length) return 'NESSUN_PRODOTTO'
       if (!c.prodotti.every(p => unici(p.confezioni))) return 'ID_RIPETUTI'
-      // a cassetta si contano le cassette: niente confezioni
-      if (c.prodotti.some(p => p.unita === 'cas' && p.confezioni.length)) return 'CONFEZIONI_NON_AMMESSE'
+      for (const p of c.prodotti) {
+        const u = unitaDi(p.unita, unita)
+        if (!u) return 'UNITA_SCONOSCIUTA'
+        // il contenuto di un pezzo si misura (litri, kg…): un'unita' a conteggio non va
+        if (p.contenuto) { const cu = unitaDi(p.contenutoUm, unita); if (!cu || !misurabile(cu)) return 'UNITA_SCONOSCIUTA' }
+        // a cassetta si contano le cassette: niente confezioni (0032: lo dice l'unita')
+        if (p.confezioni.length && !u.confezionabile) return 'CONFEZIONI_NON_AMMESSE'
+        // si pesa (o si misura) solo cio' che si vende a peso, a volume o a lunghezza
+        if (p.aMisura && !misurabile(u)) return 'A_MISURA_NON_AMMESSO'
+      }
       break
     case 'TURNI':     if (!c.periodi.length) return 'NESSUN_PERIODO'; if (i.quota <= 0) return 'QUOTA_MANCANTE'; break
     case 'MAGAZZINO': if (!c.articoli.length) return 'NESSUN_ARTICOLO'; break
@@ -175,7 +248,8 @@ export function azioneVietata(regola: string | null, azioni: Iterable<AzioneEven
 export function azioniScelta(prima: Record<string, unknown> | undefined, dopo: Record<string, unknown>): Set<AzioneEvento> {
   const out = new Set<AzioneEvento>()
   const p = prima ?? {}
-  const CLASSE: Record<string, AzioneEvento> = { opz: 'raccolta', q: 'raccolta', rif: 'raccolta', iscr: 'raccolta', consegnato: 'consegna', pagato: 'gestione', versato: 'gestione', note: 'gestione', scontoPers: 'gestione', luogo: 'gestione' }
+  // 26.12.05: restituito, quantita' reale e importo a mano sono gestione, come il versato
+  const CLASSE: Record<string, AzioneEvento> = { opz: 'raccolta', q: 'raccolta', rif: 'raccolta', iscr: 'raccolta', consegnato: 'consegna', pagato: 'gestione', versato: 'gestione', reso: 'gestione', qr: 'gestione', ir: 'gestione', note: 'gestione', scontoPers: 'gestione', luogo: 'gestione' }
   const vuoto = (v: unknown) => v === undefined || v === null || v === '' || v === false || v === 0
   for (const k of new Set([...Object.keys(p), ...Object.keys(dopo)])) {
     if (k === 'fonte') continue
@@ -217,7 +291,10 @@ export const sceltaSchema = z.object({
   opz:        ID_LOC.nullable().optional(),
   q:          z.record(ID_LOC, z.number().min(0).max(100_000)).nullable().optional(),
   per:        z.record(ID_LOC, z.enum(['', 'P', 'F', 'T'])).nullable().optional(),
+  /** Versato (totale, centesimi). Negli ordini, assente = vale il vecchio «pagato» (versato = dovuto). */
   versato:    CENT.nullable().optional(),
+  /** 26.12.05: restituito a chi ha versato in piu'. */
+  reso:       CENT.nullable().optional(),
   pagato:     z.boolean().nullable().optional(),
   consegnato: z.boolean().nullable().optional(),
   note:       riga(500).nullable().optional(),
@@ -233,6 +310,10 @@ export const sceltaSchema = z.object({
    * automatico (il minimo di confezioni), che non si salva. La quantita' e' sempre la loro somma.
    */
   conf:       z.record(ID_LOC, z.record(ID_LOC, z.number().int().min(0).max(100_000))).nullable().optional(),
+  /** 26.12.05: quantita' reale per prodotto a misura (peso dopo il taglio), nell'unita' di vendita. */
+  qr:         z.record(ID_LOC, z.number().positive().max(100_000)).nullable().optional(),
+  /** 26.12.05: importo a mano per prodotto (fattura per collo che non torna con peso × prezzo), centesimi. */
+  ir:         z.record(ID_LOC, CENT).nullable().optional(),
 }).strict()
 export type DatiScelta = z.infer<typeof sceltaSchema>
 
@@ -246,6 +327,14 @@ export function unisciDati(prima: DatiScelta, patch: DatiScelta): DatiScelta {
   // quantita' a zero e settimane vuote non servono: si tolgono
   if (out['q']) out['q'] = Object.fromEntries(Object.entries(out['q'] as Record<string, number>).filter(([, n]) => n > 0))
   if (out['per']) out['per'] = Object.fromEntries(Object.entries(out['per'] as Record<string, string>).filter(([, s]) => s))
+  // 26.12.05: quantita' reale e importo a mano valgono solo per cio' che la persona ha ordinato
+  const ordinati = (out['q'] ?? {}) as Record<string, number>
+  for (const k of ['qr', 'ir'] as const) {
+    if (!out[k]) continue
+    const m = Object.fromEntries(Object.entries(out[k] as Record<string, number>).filter(([pid, v]) => (ordinati[pid] ?? 0) > 0 && (k === 'ir' ? v >= 0 : v > 0)))
+    if (Object.keys(m).length) out[k] = m
+    else delete out[k]
+  }
   // 26.11.25: una quantita' riscritta (a mano o da file) senza confezioni torna al calcolo automatico
   if (out['conf']) {
     const q = (out['q'] ?? {}) as Record<string, number>, q0 = prima.q ?? {}
@@ -258,14 +347,26 @@ export function unisciDati(prima: DatiScelta, patch: DatiScelta): DatiScelta {
   return out as DatiScelta
 }
 
-/** I dati usano solo opzioni, prodotti e settimane che esistono nell'evento. */
-export function erroreDati(d: DatiScelta, c: ConfigEvento): string | null {
+/** I dati usano solo opzioni, prodotti e settimane che esistono nell'evento. `unita`: le unita' di Parametri (0032). */
+export function erroreDati(d: DatiScelta, c: ConfigEvento, unita: readonly UnitaMisura[] = UNITA_DI_SISTEMA): string | null {
   if (d.opz && !c.opzioni.some(o => o.id === d.opz)) return 'OPZIONE_SCONOSCIUTA'
   for (const [pid, n] of Object.entries(d.q ?? {})) {
     const p = c.prodotti.find(x => x.id === pid)
     if (!p) return 'PRODOTTO_SCONOSCIUTO'
-    if (p.unita !== 'kg' && p.unita !== 'lt' && !Number.isInteger(n)) return 'QUANTITA_NON_INTERA'
+    // 0032: decide l'unita' (pezzi e cassette senza decimali, kg e litri con)
+    if (decimaliUnita(p.unita, unita) === 0 && !Number.isInteger(n)) return 'QUANTITA_NON_INTERA'
     if (p.max && n > p.max) return 'OLTRE_IL_MASSIMO'
+  }
+  // 26.12.05: la quantita' reale solo dei prodotti a misura, l'importo a mano di qualunque prodotto, e solo se ordinato
+  for (const [pid] of Object.entries(d.qr ?? {})) {
+    const p = c.prodotti.find(x => x.id === pid)
+    if (!p) return 'PRODOTTO_SCONOSCIUTO'
+    if (!p.aMisura) return 'NON_A_MISURA'
+    if (!((d.q?.[pid] ?? 0) > 0)) return 'NON_ORDINATO'
+  }
+  for (const [pid] of Object.entries(d.ir ?? {})) {
+    if (!c.prodotti.some(x => x.id === pid)) return 'PRODOTTO_SCONOSCIUTO'
+    if (!((d.q?.[pid] ?? 0) > 0)) return 'NON_ORDINATO'
   }
   // 26.11.25: confezioni a mano solo di formati del prodotto, e la quantita' e' la loro somma
   for (const [pid, m] of Object.entries(d.conf ?? {})) {
@@ -302,7 +403,17 @@ export function erroreLuogo(nuovo: string | null | undefined, prima: unknown, mo
  * Che cosa di un evento e' gia' usato dalle persone. `confezioni` (26.11.25): i formati scelti a mano,
  * «prodotto|formato» → quanto contiene oggi (assente negli usi calcolati prima della 26.11.25).
  */
-export interface UsiEvento { opz: Set<string>; prodotti: Set<string>; periodi: Set<string>; articoli: Set<string>; confezioni?: Map<string, number> }
+export interface UsiEvento {
+  opz: Set<string>; prodotti: Set<string>; periodi: Set<string>; articoli: Set<string>; confezioni?: Map<string, number>
+  /** 26.12.05: prodotti con una quantita' reale gia' scritta (non possono smettere di essere a misura). */
+  misure?: Set<string>
+}
+/** 26.12.05: i prodotti di cui qualcuno ha gia' la quantita' reale. */
+export function misureUsate(scelte: Iterable<{ qr?: Record<string, number> | null }>): Set<string> {
+  const out = new Set<string>()
+  for (const d of scelte) for (const [pid, n] of Object.entries(d.qr ?? {})) if (n > 0) out.add(pid)
+  return out
+}
 
 /** I formati di confezione scelti a mano nelle scelte di un evento, con quanto contengono nella config di adesso. */
 export function confezioniUsate(scelte: Iterable<{ conf?: Record<string, Record<string, number>> | null }>, config: ConfigEvento): Map<string, number> {
@@ -329,6 +440,8 @@ export function usiTolti(nuova: ConfigEvento, usati: UsiEvento): string | null {
     const f = nuova.prodotti.find(p => p.id === pid)?.confezioni?.find(x => x.id === fid)
     if (!f || Math.abs(f.q - q) > 1e-9) return 'CONFEZIONE_IN_USO'
   }
+  // 26.12.05: un prodotto con pesi gia' scritti resta a misura
+  for (const pid of usati.misure ?? []) if (nuova.prodotti.some(p => p.id === pid && !p.aMisura)) return 'MISURA_IN_USO'
   return null
 }
 
@@ -548,6 +661,8 @@ export function erroreAllinea(voci: VoceAllinea[]): 'SOCI_RIPETUTI' | 'MOTIVO_MA
 // ── Quote associative: rate e importi versati (0024) ─────────
 export interface QuotaValori {
   modo: 'UNICA' | 'MENSILE' | 'TRATTENUTA'; mesi: boolean[]; importi: number[]; pagataIl: string | null; versatoUnica: number | null; note: string
+  /** 0032: restituito a chi ha versato in piu' (centesimi). */
+  reso?: number | null
 }
 /** Rata del mese k (0–11) di una quota annua: l'ultima prende i centesimi di resto. */
 export const rataMese = (imp: number, k: number): number => { const r = Math.floor(imp / 12); return k === 11 ? imp - 11 * r : r }
@@ -563,7 +678,7 @@ export const versato = (q: Pick<QuotaValori, 'importi' | 'versatoUnica'>): numbe
  * un versamento copre la quota dell'anno.
  */
 export function quotaDopoModifica(
-  cur: QuotaValori, patch: Partial<Pick<QuotaValori, 'modo' | 'mesi' | 'importi' | 'pagataIl' | 'note'>>, imp: number,
+  cur: QuotaValori, patch: Partial<Pick<QuotaValori, 'modo' | 'mesi' | 'importi' | 'pagataIl' | 'note' | 'versatoUnica' | 'reso'>>, imp: number,
 ): QuotaValori {
   const q: QuotaValori = { ...cur, mesi: [...cur.mesi], importi: [...cur.importi] }
   if (patch.modo !== undefined) q.modo = patch.modo
@@ -580,5 +695,13 @@ export function quotaDopoModifica(
     q.pagataIl = patch.pagataIl
     q.versatoUnica = patch.pagataIl ? Math.max(cur.versatoUnica ?? 0, imp) : null
   }
+  // 26.12.05: importo dell'unica soluzione scritto a mano (anche meno o piu' della quota): la data resta
+  // solo se copre la quota, come nell'import T7
+  if (patch.versatoUnica !== undefined) {
+    const v = patch.versatoUnica && patch.versatoUnica > 0 ? Math.round(patch.versatoUnica) : null
+    q.versatoUnica = v
+    if (!v || v < imp) q.pagataIl = null
+  }
+  if (patch.reso !== undefined) q.reso = patch.reso && patch.reso > 0 ? Math.round(patch.reso) : null
   return q
 }

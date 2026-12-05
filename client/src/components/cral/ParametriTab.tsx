@@ -1,12 +1,13 @@
 // ============================================================
 // PAYROLL GANG SUITE — Modulo CRAL · scheda Parametri
 // Sedi, quota associativa per anno, tipi di evento,
-// tipologie di prodotto, confezioni, numerazione della tessera.
+// tipologie di prodotto, confezioni, unità di misura, numerazione della tessera.
 // ============================================================
 
 import { useState } from 'react'
 import { cralApi } from '../../api/endpoints'
-import type { ParametriTessera, RegolaStato } from './tipi'
+import type { Grandezza, ParametriTessera, RegolaStato, UnitaMisura } from './tipi'
+import { BASE, GRANDEZZE, fmtNum, misurabile } from './unita'
 import { ORDINE_REGOLE, PERMESSI_REGOLA, REGOLE, fmtEuro, fmtImp, formatTessera, nominativo, oggi, parseEuro, prossimaTessera, rataMese, tesseraNelFormato } from './logica'
 import { StatoRubrica } from './Rubrica'
 import { Campo, D, Ico, Interruttore, avviso, btnPiccoloSec, btnPrimario, cardCls, etichettaCls, inputCls, inputW, sceltaCls, useCral } from './ui'
@@ -222,7 +223,68 @@ export function ParametriTab() {
           onRinomina={(id, nome) => void esegui(() => cralApi.aggiornaConfezione(id, { nome }), 'Confezione rinominata')}
           onFlag={(id, attiva) => void esegui(() => cralApi.aggiornaConfezione(id, { attiva }), attiva ? 'Confezione attivata' : 'Confezione disattivata', 'info')}
           onAggiungi={async nome => !!(await esegui(() => cralApi.creaConfezione(nome), `Confezione «${nome}» aggiunta`))} />
+        <ParametriUnita />
       </div>
+    </div>
+  )
+}
+
+// ── Unità di misura (0032) ───────────────────────────────────
+type UnitaForm = { nome: string; simbolo: string; grandezza: Grandezza; fattoreTxt: string; decimali: number; confezionabile: boolean }
+const formDi = (u?: UnitaMisura): UnitaForm => ({ nome: u?.nome ?? '', simbolo: u?.simbolo ?? '', grandezza: u?.grandezza ?? 'MASSA', fattoreTxt: u ? fmtNum(u.fattore, 6) : '1', decimali: u?.decimali ?? 2, confezionabile: u?.confezionabile ?? true })
+const fattoreDi = (t: string): number | null => { const n = Number(t.trim().replace(',', '.')); return Number.isFinite(n) && n > 0 && n <= 1_000_000 ? n : null }
+/**
+ * Le unità dei prodotti: grandezza (peso, volume, lunghezza o conteggio), quanto vale nell'unità base
+ * della grandezza (1 hg = 0,1 kg) e quanti decimali ammette. Quelle di partenza si rinominano soltanto;
+ * una in uso negli eventi non cambia grandezza né valore, e i decimali possono solo crescere.
+ */
+function ParametriUnita() {
+  const { db, esegui } = useCral()
+  const [edit, setEdit] = useState<string | null>(null)
+  const [f, setF] = useState<UnitaForm>(formDi())
+  const usi = (id: string) => db.iniziative.reduce((a, i) => a + i.prodotti.filter(p => p.unita === id || (p.contenuto && p.contenutoUm === id)).length, 0)
+  const apri = (u?: UnitaMisura) => { setEdit(u?.id ?? '__NEW'); setF(formDi(u)) }
+  const cur = edit && edit !== '__NEW' ? db.unita.find(u => u.id === edit) : undefined
+  const bloccata = !!cur && (cur.sistema || usi(cur.id) > 0)
+  const fatt = f.grandezza === 'CONTEGGIO' ? 1 : fattoreDi(f.fattoreTxt)
+  const ok = !!f.nome.trim() && !!f.simbolo.trim() && !/\d/.test(f.simbolo) && fatt !== null
+  async function salva() {
+    if (!ok || fatt === null) return
+    const b = { nome: f.nome.trim(), simbolo: f.simbolo.trim(), grandezza: f.grandezza, fattore: fatt, decimali: f.decimali, confezionabile: f.confezionabile }
+    const r = await esegui(() => (cur ? cralApi.aggiornaUnita(cur.id, b) : cralApi.creaUnita(b)), cur ? 'Unità salvata' : `Unità «${b.nome}» aggiunta`)
+    if (r) setEdit(null)
+  }
+  const vale = (u: UnitaMisura) => (misurabile(u) ? (u.fattore === 1 ? `unità base (${BASE[u.grandezza]})` : `= ${fmtNum(u.fattore, 6)} ${BASE[u.grandezza]}`) : '—')
+  return (
+    <div className={`${cardCls} overflow-hidden`}>
+      <div className="px-5 py-3 border-b border-slate-800"><p className="text-sm font-medium text-white">Unità di misura</p>
+        <p className="text-xs text-slate-500 mt-0.5">Come si vendono i prodotti degli eventi a ordine. Fra unità della stessa grandezza si converte (500 g = 0,5 kg = 5 hg): le quantità, i pesi reali e i file si possono scrivere in una qualsiasi di esse. I decimali dicono quante cifre si accettano dopo la virgola (0 = solo interi). Un'unità in uso non cambia grandezza né valore: se serve, se ne crea un'altra.</p></div>
+      <div className="divide-y divide-slate-800/70">
+        {db.unita.map(u => (
+          <div key={u.id} className="px-5 py-2 flex items-center gap-3 text-sm">
+            <span className="font-mono text-[11px] text-slate-500 w-10 shrink-0">{u.id}</span>
+            <div className="flex-1 min-w-0">
+              <p className={u.attiva ? 'text-slate-100' : 'text-slate-500 line-through'}>{u.nome} <span className="text-slate-400">({u.simbolo})</span></p>
+              <p className="text-[11px] text-slate-500 tabular-nums">{[GRANDEZZE[u.grandezza][0], vale(u), u.decimali === 1 ? '1 decimale' : u.decimali ? `${u.decimali} decimali` : 'solo interi', u.confezionabile ? 'con confezioni' : 'senza confezioni', usi(u.id) ? `${usi(u.id)} ${usi(u.id) === 1 ? 'uso' : 'usi'}` : ''].filter(x => x && x !== '—').join(' · ')}</p>
+            </div>
+            {!u.sistema && <label className="flex items-center gap-1 text-xs text-slate-400 shrink-0"><input type="checkbox" className="accent-indigo-500" checked={u.attiva} onChange={e => void esegui(() => cralApi.aggiornaUnita(u.id, { attiva: e.target.checked }), e.target.checked ? 'Unità attivata' : 'Unità disattivata', 'info')} />attiva</label>}
+            {u.sistema && <span className="text-[11px] text-slate-600 shrink-0" title="Unità di partenza: si rinomina soltanto">di partenza</span>}
+            <button className={btnPiccoloSec + ' shrink-0'} onClick={() => apri(u)}>Modifica</button>
+          </div>))}
+      </div>
+      {edit ? <div className="px-5 py-4 border-t border-slate-800 bg-slate-950/40 flex flex-col gap-3">
+        <p className={etichettaCls}>{cur ? `Modifica «${cur.nome}»` : 'Nuova unità'}</p>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Campo label="Nome"><input className={inputCls} maxLength={40} value={f.nome} placeholder="Es. Quintale, Bottiglia" onChange={e => setF({ ...f, nome: e.target.value })} /></Campo>
+          <Campo label="Simbolo" hint="Senza cifre: q, bott., conf."><input className={inputCls + (/\d/.test(f.simbolo) ? ' border-red-600' : '')} maxLength={12} value={f.simbolo} placeholder="Es. q" onChange={e => setF({ ...f, simbolo: e.target.value })} /></Campo>
+          <Campo label="Grandezza" hint={GRANDEZZE[f.grandezza][1]}><select className={inputCls} disabled={bloccata} value={f.grandezza} onChange={e => { const g = e.target.value as Grandezza; setF({ ...f, grandezza: g, ...(!cur ? { decimali: g === 'CONTEGGIO' ? 0 : 2 } : {}) }) }}>{(Object.keys(GRANDEZZE) as Grandezza[]).map(g => <option key={g} value={g}>{GRANDEZZE[g][0]}</option>)}</select></Campo>
+          {f.grandezza !== 'CONTEGGIO' && <Campo label={`Quanto vale in ${BASE[f.grandezza]}`} hint={`Es. quintale = 100, grammo = 0,001`}><input inputMode="decimal" disabled={bloccata} className={inputCls + ' tabular-nums' + (fatt === null ? ' border-red-600' : '')} value={f.fattoreTxt} onChange={e => setF({ ...f, fattoreTxt: e.target.value })} /></Campo>}
+          <Campo label="Decimali ammessi" hint={cur && usi(cur.id) ? 'In uso: solo in più' : undefined}><select className={inputCls} value={f.decimali} onChange={e => setF({ ...f, decimali: +e.target.value })}>{[0, 1, 2, 3].map(d => <option key={d} value={d} disabled={!!cur && usi(cur.id) > 0 && d < cur.decimali}>{d ? `${d} (es. ${fmtNum(1.5, d)})` : '0 · solo interi'}</option>)}</select></Campo>
+          <div className="self-end pb-2"><Interruttore on={f.confezionabile} onChange={v => setF({ ...f, confezionabile: v })} label="Ammette confezioni (sacchi, pacchi…)" /></div>
+        </div>
+        {bloccata && <p className="text-xs text-amber-400">{cur!.sistema ? 'Unità di partenza: grandezza e valore restano.' : 'In uso negli eventi: grandezza e valore restano.'}</p>}
+        <div className="flex gap-2"><button className={btnPrimario} disabled={!ok} onClick={() => void salva()}>Salva</button><button className={btnPiccoloSec} onClick={() => setEdit(null)}>Annulla</button></div>
+      </div> : <div className="px-5 py-3 border-t border-slate-800"><button className={btnPiccoloSec} onClick={() => apri()}><Ico d={D.plus} cls="w-3.5 h-3.5" />Aggiungi unità</button></div>}
     </div>
   )
 }

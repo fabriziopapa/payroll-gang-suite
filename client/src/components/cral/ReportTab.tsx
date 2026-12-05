@@ -100,7 +100,15 @@ export function ReportTab() {
           <Interruttore on={cfg.firma} onChange={v => set({ firma: v })} label="Firma" />
           <p className="text-[11px] text-slate-500">Il confronto con le trattenute in busta paga verrà dopo (voci da individuare): questo report è la base.</p>
         </div>}
-        {cfg.tipo !== 'quote' && (cfg.tipo === 'soci' || !turniMag) && <div className="flex flex-col gap-2.5">
+        {cfg.tipo === 'conguagli' && <div className="flex flex-col gap-2.5">
+          <span className={etichettaCls + ' pt-1'}>Colonne</span>
+          {ord && <Interruttore on={cfg.sedeScelte} onChange={v => set({ sedeScelte: v })} label="Sede di consegna (raggruppa per sede, con il totale)" />}
+          {modR !== 'MAGAZZINO' && <Interruttore on={cfg.tessera} onChange={v => set({ tessera: v })} label="Tessera" />}
+          <Interruttore on={cfg.firma} onChange={v => set({ firma: v })} label="Firma" />
+          {ord && cfg.sedeScelte && <Interruttore on={cfg.paginaPerSede} onChange={v => set({ paginaPerSede: v })} label="PDF: una pagina per sede" />}
+          <p className="text-[11px] text-slate-500">Solo chi ha un saldo diverso da zero: «da dare» chi ha versato meno (o deve il conguaglio dopo la pesatura), «da restituire» chi ha versato di più. Il restituito già registrato è tolto.</p>
+        </div>}
+        {cfg.tipo !== 'quote' && cfg.tipo !== 'conguagli' && (cfg.tipo === 'soci' || !turniMag) && <div className="flex flex-col gap-2.5">
           {cfg.tipo !== 'soci' && !ord && !!ini?.predefinita && <Interruttore on={cfg.pred} onChange={v => set({ pred: v })} label="Chi non ha scelto → opzione predefinita" />}
           {cfg.tipo === 'scelte' && !ord && modR === 'SCELTA' && <Interruttore on={cfg.soloMancanti} onChange={v => set({ soloMancanti: v })} label="Solo chi non ha scelto (per i solleciti)" />}
           {cfg.tipo === 'scelte' && ord && <>
@@ -116,7 +124,7 @@ export function ReportTab() {
           {cfg.tipo === 'scelte' && altrove > 0 && <Interruttore on={cfg.sedeAltra !== false} onChange={v => set({ sedeAltra: v })} label={`${cfg.sedeScelte ? 'Sede di lavoro accanto' : 'Colonna sede di consegna'} (${altrove} ${altrove === 1 ? 'ritira' : 'ritirano'} altrove)`} />}
           {(cfg.tipo === 'soci' || cfg.tipo === 'scelte') && <Interruttore on={cfg.tessera} onChange={v => set({ tessera: v })} label="Tessera" />}
           {cfg.tipo === 'soci' && <Interruttore on={cfg.colSoci.nom} onChange={v => set({ colSoci: { ...cfg.colSoci, nom: v } })} label="Nominativo" />}
-          {cfg.tipo === 'scelte' && ord && <Interruttore on={cfg.pagato} onChange={v => set({ pagato: v })} label="Pagato (Sì/No)" />}
+          {cfg.tipo === 'scelte' && ord && <Interruttore on={cfg.pagato} onChange={v => set({ pagato: v })} label="Versato e saldo" />}
           {cfg.tipo === 'scelte' && <Interruttore on={cfg.consegnato} onChange={v => set({ consegnato: v })} label="Consegnato (Sì/No)" />}
           {cfg.tipo === 'scelte' && ord && <Interruttore on={cfg.note} onChange={v => set({ note: v })} label="Note" />}
           {(cfg.tipo === 'soci' || cfg.tipo === 'scelte') && <Interruttore on={cfg.firma} onChange={v => set({ firma: v })} label="Firma" />}

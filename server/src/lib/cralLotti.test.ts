@@ -334,7 +334,7 @@ test('confezioni (0031): l\'archivio porta i tipi; un evento che toglierebbe un 
   const SAC = { id: 'SAC', nome: 'Sacco', attiva: true, ordine: 1 }
   const tab = (confezioni?: Array<typeof SAC>) => ({ tipi: [{ id: 'VEN', nome: 'Vendita', colore: '#DB2777', pagamento: true, modo: null, attivo: true, ordine: 1 }], tipologie: [], ...(confezioni ? { confezioni } : {}), tessera: TESSERA, extProssimo: 1, famProssimo: 1, quoteAnno: [] })
   const ID = '55555555-5555-4555-8555-555555555555'
-  const prodotto = (fs: Array<{ id: string; tipo: string; q: number }>) => ({ id: 'CA', tipologia: 'TER', nome: 'Castagne', prezzo: 400, unita: 'kg' as const, contenuto: null, contenutoUm: 'kg' as const, max: null, confezioni: fs })
+  const prodotto = (fs: Array<{ id: string; tipo: string; q: number }>) => ({ id: 'CA', tipologia: 'TER', nome: 'Castagne', prezzo: 400, unita: 'kg' as const, contenuto: null, contenutoUm: 'kg' as const, max: null, confezioni: fs, aMisura: false, prezzoDef: null })
   const ev = (fs: Array<{ id: string; tipo: string; q: number }>, scelte: EventoArch['scelte'] = []): EventoArch => ({
     id: ID, tipo: 'VEN', titolo: 'Castagne', anno: 2026, data: '2026-12-18', scadenza: null, stato: 'APERTA', modalita: 'ORDINE', modoPart: 'GRUPPI',
     gruppi: ['SD'], sedi: [], predefinita: null, fornitore: '', pagamento: '', note: '', quota: 0,
@@ -355,4 +355,30 @@ test('confezioni (0031): l\'archivio porta i tipi; un evento che toglierebbe un 
   delete vecchio.eventi[0].config.prodotti[0].confezioni
   const letto = archivioSchema.parse(vecchio)
   assert.deepEqual(letto.eventi![0]!.config.prodotti[0]!.confezioni, [])
+})
+
+test('unità di misura (0032): l\'archivio le porta; grandezza e fattore diversi vanno guardati uno per uno; un evento con un\'unità che qui non c\'è resta fermo', () => {
+  const Q = { id: 'q', nome: 'Quintale', simbolo: 'q', grandezza: 'MASSA' as const, fattore: 100, decimali: 2, confezionabile: false, attiva: true, ordine: 9 }
+  const tab = (unita?: Array<typeof Q>) => ({ tipi: [{ id: 'VEN', nome: 'Vendita', colore: '#DB2777', pagamento: true, modo: null, attivo: true, ordine: 1 }], tipologie: [], ...(unita ? { unita } : {}), tessera: TESSERA, extProssimo: 1, famProssimo: 1, quoteAnno: [] })
+  const ID = '66666666-6666-4666-8666-666666666666'
+  const ev: EventoArch = {
+    id: ID, tipo: 'VEN', titolo: 'Grano', anno: 2026, data: '2026-12-18', scadenza: null, stato: 'APERTA', modalita: 'ORDINE', modoPart: 'GRUPPI',
+    gruppi: ['SD'], sedi: [], predefinita: null, fornitore: '', pagamento: '', note: '', quota: 0,
+    config: { opzioni: [], prodotti: [{ id: 'GR', tipologia: 'TER', nome: 'Grano', prezzo: 4000, unita: 'q', contenuto: null, contenutoUm: 'lt', max: null, confezioni: [], aMisura: true, prezzoDef: null }], periodi: [], articoli: [], sconti: {} },
+    archiviata: false, archiviataDa: null, archiviataIl: null, partecipanti: [], scelte: [], carichi: [], richieste: [],
+  }
+  // l'unità arriva con le tabelle: l'evento entra
+  const r1 = confrontaArchivio(A({ tabelle: tab([Q]), eventi: [ev] }), A({ tabelle: tab([]) }), ['tabelle', 'eventi'], new Set())
+  assert.ok(r1.variazioni.some(v => v.entita === 'unita' && v.tipo === 'NUOVO'))
+  assert.equal(r1.variazioni.find(v => v.entita === 'evento')!.bloccata, undefined)
+  // senza la sezione delle tabelle: l'evento è fermo
+  const r2 = confrontaArchivio(A({ tabelle: tab([Q]), eventi: [ev] }), A({ tabelle: tab([]) }), ['eventi'], new Set())
+  assert.match(String(r2.variazioni.find(v => v.entita === 'evento')!.bloccata), /UNITA_SCONOSCIUTA/)
+  // la stessa unità con un altro fattore: delicata
+  const r3 = confrontaArchivio(A({ tabelle: tab([{ ...Q, fattore: 1000 }]) }), A({ tabelle: tab([Q]) }), ['tabelle'], new Set())
+  const v3 = r3.variazioni.find(v => v.entita === 'unita')!
+  assert.equal(v3.tipo, 'MODIFICA'); assert.equal(v3.delicata, true)
+  assert.deepEqual(v3.campi.map(c => c.campo), ['fattore'])
+  // un archivio di prima della 0032 si legge: niente unità, biglietti senza versato, quote senza restituito
+  assert.ok(archivioSchema.safeParse(A({ tabelle: tab() })).success)
 })

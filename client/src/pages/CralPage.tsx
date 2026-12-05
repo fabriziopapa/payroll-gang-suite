@@ -47,6 +47,14 @@ function unisci(prima: Scelta | undefined, patch: PatchScelta, fonte: Scelta['fo
     if (Object.keys(conf).length) out['conf'] = conf
     else delete out['conf']
   }
+  // 26.12.05: quantità reale e importo a mano solo per ciò che è ordinato (come il server)
+  const ordinati = (out['q'] ?? {}) as Record<string, number>
+  for (const k of ['qr', 'ir'] as const) {
+    if (!out[k]) continue
+    const m = Object.fromEntries(Object.entries(out[k] as Record<string, number>).filter(([pid, v]) => (ordinati[pid] ?? 0) > 0 && (k === 'ir' ? v >= 0 : v > 0)))
+    if (Object.keys(m).length) out[k] = m
+    else delete out[k]
+  }
   out['fonte'] = fonte
   return out as Scelta
 }

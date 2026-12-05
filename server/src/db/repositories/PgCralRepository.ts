@@ -11,16 +11,19 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import * as schema from '../schema.js'
 import type {
-  ICralRepository, CralModelloExport, CralPatchContatti, CralStato, CralSedeRow, CralTipoRow, CralTipologiaRow, CralConfezioneRow, CralParametriRow, CralTesseraParam,
+  ICralRepository, CralModelloExport, CralPatchContatti, CralStato, CralSedeRow, CralTipoRow, CralTipologiaRow, CralConfezioneRow, CralUnitaRow, CralParametriRow, CralTesseraParam,
   CralStatoEventoRow, CralRegolaStato, CralSocioRow, CralIniziativaRow, CralCaricoRow, CralRichiestaRow, CralQuotaRow, CralStatoQuota, CralVoceAllinea, CralAnagraficaRow,
   CralNuovaPersona, CralModificaPersona, CralOperazioneImport, CralEsitoImport, CralErrore, CralAzioneStato,
   CralLottoRow, CralVariazioneRow, CralEsitoApplica, CralEsitoProva, CralOrigineLotto,
 } from '../IRepository.js'
 import { ALIMENTARI_VUOTI, CONTATTI_VUOTI, alimentariDopo, contattiDopo, type Alimentari, type Contatti } from '../../lib/cralContatti.js'
-import { MODALITA_CON_LUOGO, baseTessera, confezioniUsate, erroreDati, prossimoDopo, quotaDopoModifica, rataMese, tesseraNelFormato, tesseraRiammissione, usiTolti, type ConfigEvento, type UsiEvento } from '../../lib/cral.js'
+import {
+  MODALITA_CON_LUOGO, baseTessera, confezioniUsate, erroreDati, erroreModificaUnita, misureUsate, prossimoDopo, quotaDopoModifica, rataMese, tesseraNelFormato, tesseraRiammissione,
+  unitaUsate, usiTolti, type ConfigEvento, type Grandezza, type UnitaInput, type UsiEvento,
+} from '../../lib/cral.js'
 import {
   ORDINE_SEZIONI, anniEsentiDopoRipristino, personaDaRiga, statoDi, uguale, valorePersona,
-  type CampoVar, type ConfezioneArch, type EventoArch, type PersonaArch, type QuotaArch, type SedeArch, type StatoComposto, type StatoEventoArch, type TipoArch, type TipologiaArch,
+  type CampoVar, type ConfezioneArch, type UnitaArch, type EventoArch, type PersonaArch, type QuotaArch, type SedeArch, type StatoComposto, type StatoEventoArch, type TipoArch, type TipologiaArch,
   type Variazione,
 } from '../../lib/cralLotti.js'
 
@@ -87,7 +90,7 @@ export class PgCralRepository implements ICralRepository {
 
   // ── Lettura di tutto lo stato (poche centinaia di righe) ──
   async stato(): Promise<CralStato> {
-    const [sedi, tipi, tipologie, parametri, soci, legami, storico, iniz, part, scelte, carichi, richieste, quoteAnno, quote, utenti, stati, confezioni] = await Promise.all([
+    const [sedi, tipi, tipologie, parametri, soci, legami, storico, iniz, part, scelte, carichi, richieste, quoteAnno, quote, utenti, stati, confezioni, unita] = await Promise.all([
       this.db.select().from(schema.cralSedi).orderBy(asc(schema.cralSedi.ordine), asc(schema.cralSedi.nome)),
       this.db.select().from(schema.cralTipi).orderBy(asc(schema.cralTipi.ordine), asc(schema.cralTipi.nome)),
       this.db.select().from(schema.cralTipologieProdotto).orderBy(asc(schema.cralTipologieProdotto.ordine), asc(schema.cralTipologieProdotto.nome)),
@@ -105,6 +108,7 @@ export class PgCralRepository implements ICralRepository {
       this.db.select({ id: schema.users.id, username: schema.users.username }).from(schema.users),
       this.db.select().from(schema.cralStatiEvento).orderBy(asc(schema.cralStatiEvento.ordine), asc(schema.cralStatiEvento.nome)),
       this.db.select().from(schema.cralConfezioni).orderBy(asc(schema.cralConfezioni.ordine), asc(schema.cralConfezioni.nome)),
+      this.db.select().from(schema.cralUnita).orderBy(asc(schema.cralUnita.ordine), asc(schema.cralUnita.nome)),
     ])
     const nomeUtente = new Map(utenti.map(u => [u.id, u.username]))
     const leg = raggruppa(legami, l => l.familiareId)
@@ -117,7 +121,7 @@ export class PgCralRepository implements ICralRepository {
     for (const r of quote) (q[String(r.anno)] ??= {})[r.socioId] = toQuota(r)
     return {
       sedi: sedi.map(toSede), tipi: tipi.map(toTipo), tipologie: tipologie.map(toTipologia), parametri, stati: stati.map(toStatoEvento),
-      confezioni: confezioni.map(toConfezione),
+      confezioni: confezioni.map(toConfezione), unita: unita.map(toUnita),
       soci: soci.map(s => toSocio(s, leg.get(s.id) ?? [], sto.get(s.id) ?? [], nomeUtente)),
       iniziative: iniz.map(i => toIniz(i, prt.get(i.id) ?? [], sce.get(i.id) ?? [], car.get(i.id) ?? [], ric.get(i.id) ?? [], nomeUtente)),
       quoteAnno: quoteAnno.map(a => ({ anno: a.anno, importo: a.importoCent })),
@@ -317,6 +321,46 @@ export class PgCralRepository implements ICralRepository {
   async aggiornaConfezione(id: string, patch: { nome?: string; attiva?: boolean }): Promise<CralConfezioneRow | null> {
     const [r] = await this.db.update(schema.cralConfezioni).set(patch).where(eq(schema.cralConfezioni.id, id)).returning()
     return r ? toConfezione(r) : null
+  }
+
+  // 0032: unita' di misura. Il codice nasce dal simbolo (kg, q, bott); una in uso non cambia grandezza ne' fattore
+  async unitaElenco(conn: Conn = this.db): Promise<CralUnitaRow[]> {
+    return (await conn.select().from(schema.cralUnita).orderBy(asc(schema.cralUnita.ordine), asc(schema.cralUnita.nome))).map(toUnita)
+  }
+
+  async creaUnita(u: UnitaInput): Promise<CralUnitaRow> {
+    return this.db.transaction(async tx => {
+      await tx.execute(lucchetto)
+      const esistenti = await tx.select({ id: schema.cralUnita.id, ordine: schema.cralUnita.ordine }).from(schema.cralUnita)
+      const [r] = await tx.insert(schema.cralUnita).values({
+        id: codiceUnita(u.simbolo || u.nome, new Set(esistenti.map(e => e.id))), nome: u.nome, simbolo: u.simbolo, grandezza: u.grandezza,
+        fattore: String(u.fattore), decimali: u.decimali, confezionabile: u.confezionabile, ordine: Math.max(0, ...esistenti.map(e => e.ordine)) + 1,
+      }).returning()
+      return toUnita(r!)
+    })
+  }
+
+  async aggiornaUnita(id: string, patch: Partial<UnitaInput> & { attiva?: boolean }): Promise<CralUnitaRow | string | null> {
+    return this.db.transaction(async tx => {
+      await tx.execute(lucchetto)
+      const [cur] = await tx.select().from(schema.cralUnita).where(eq(schema.cralUnita.id, id)).for('update')
+      if (!cur) return null
+      const prima = toUnita(cur)
+      if (prima.sistema && patch.attiva === false) return 'UNITA_DI_SISTEMA'
+      const dopo: UnitaInput = {
+        nome: patch.nome ?? prima.nome, simbolo: patch.simbolo ?? prima.simbolo, grandezza: patch.grandezza ?? prima.grandezza,
+        fattore: patch.fattore ?? prima.fattore, decimali: patch.decimali ?? prima.decimali, confezionabile: patch.confezionabile ?? prima.confezionabile,
+      }
+      const eventi = await tx.select({ config: schema.cralIniziative.config }).from(schema.cralIniziative)
+      const inUso = eventi.some(e => unitaUsate(e.config as ConfigEvento).has(id))
+      const e = erroreModificaUnita(prima, dopo, inUso)
+      if (e) return e
+      const [r] = await tx.update(schema.cralUnita).set({
+        nome: dopo.nome, simbolo: dopo.simbolo, grandezza: dopo.grandezza, fattore: String(dopo.fattore), decimali: dopo.decimali,
+        confezionabile: dopo.confezionabile, ...(patch.attiva !== undefined ? { attiva: patch.attiva } : {}),
+      }).where(eq(schema.cralUnita.id, id)).returning()
+      return r ? toUnita(r) : null
+    })
   }
 
   // ── Persone ────────────────────────────────────────────────
@@ -655,7 +699,9 @@ export class PgCralRepository implements ICralRepository {
     }
     // 26.11.25: i formati scelti a mano, con la misura di adesso
     const confezioni = ini ? confezioniUsate(sce.map(x => x.dati as { conf?: Record<string, Record<string, number>> }), ini.config as ConfigEvento) : new Map<string, number>()
-    return { opz, prodotti, periodi, articoli: new Set([...car, ...ric].map(x => x.art)), confezioni }
+    // 26.12.05: i prodotti con la quantita' reale gia' scritta
+    const misure = misureUsate(sce.map(x => x.dati as { qr?: Record<string, number> }))
+    return { opz, prodotti, periodi, articoli: new Set([...car, ...ric].map(x => x.art)), confezioni, misure }
   }
 
   async salvaIniziativa(
@@ -781,7 +827,7 @@ export class PgCralRepository implements ICralRepository {
   }
 
   async aggiornaRichiesta(
-    id: string, rid: string, patch: Partial<Pick<CralRichiestaRow, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note'>>, userId: string | null,
+    id: string, rid: string, patch: Partial<Pick<CralRichiestaRow, 'stato' | 'dataCons' | 'modo' | 'pagato' | 'sconto' | 'note' | 'versato' | 'reso'>>, userId: string | null,
   ): Promise<CralRichiestaRow | null> {
     const set: Partial<typeof schema.cralRichieste.$inferInsert> = { updatedBy: userId, updatedAt: new Date() }
     if (patch.stato !== undefined) set.stato = patch.stato
@@ -790,6 +836,9 @@ export class PgCralRepository implements ICralRepository {
     if (patch.pagato !== undefined) set.pagato = patch.pagato
     if (patch.sconto !== undefined) set.sconto = patch.sconto
     if (patch.note !== undefined) set.note = patch.note
+    // 0032: versato e restituito (null = mai scritto per il versato, nessuno per il restituito)
+    if (patch.versato !== undefined) set.versato = patch.versato
+    if (patch.reso !== undefined) set.reso = patch.reso && patch.reso > 0 ? patch.reso : null
     const [r] = await this.db.update(schema.cralRichieste).set(set)
       .where(and(eq(schema.cralRichieste.id, rid), eq(schema.cralRichieste.iniziativaId, id))).returning()
     return r ? toRichiesta(r, new Map()) : null
@@ -807,10 +856,10 @@ export class PgCralRepository implements ICralRepository {
       if (!a) return null
       const [cur] = await tx.select().from(schema.cralQuote).where(and(eq(schema.cralQuote.anno, anno), eq(schema.cralQuote.socioId, socio))).for('update')
       // 0028: su una quota esente o non dovuta si corregge solo la nota; i pagamenti tornano con «Torna dovuta»
-      if (cur && cur.stato !== 'DOVUTA' && (patch.mesi !== undefined || patch.importi !== undefined || patch.pagataIl !== undefined)) return 'QUOTA_NON_DOVUTA'
+      if (cur && cur.stato !== 'DOVUTA' && (patch.mesi !== undefined || patch.importi !== undefined || patch.pagataIl !== undefined || patch.versatoUnica !== undefined)) return 'QUOTA_NON_DOVUTA'
       const base = cur ? toQuota(cur) : quotaVuota(modoPredefinito)
       const q = quotaDopoModifica(base, patch, a.imp)
-      const valori = { modo: q.modo, mesi: q.mesi, importi: q.importi, pagataIl: q.pagataIl, versatoUnica: q.versatoUnica, note: q.note, updatedBy: userId, updatedAt: new Date() }
+      const valori = { modo: q.modo, mesi: q.mesi, importi: q.importi, pagataIl: q.pagataIl, versatoUnica: q.versatoUnica, reso: q.reso ?? null, note: q.note, updatedBy: userId, updatedAt: new Date() }
       const [r] = cur
         ? await tx.update(schema.cralQuote).set(valori).where(and(eq(schema.cralQuote.anno, anno), eq(schema.cralQuote.socioId, socio))).returning()
         : await tx.insert(schema.cralQuote).values({ anno, socioId: socio, ...valori }).returning()
@@ -1124,6 +1173,7 @@ export class PgCralRepository implements ICralRepository {
       case 'sede': return this.applicaSede(tx, v.tipo, d.record as SedeArch, campi)
       case 'tipo': case 'tipologia': return this.applicaTabella(tx, v.entita, v.tipo, d.record as TipoArch | TipologiaArch, campi)
       case 'confezione': return this.applicaConfezione(tx, v.tipo, d.record as ConfezioneArch, campi)
+      case 'unita': return this.applicaUnita(tx, v.tipo, d.record as UnitaArch, campi)
       case 'stato': return this.applicaStatoEvento(tx, v.tipo, d.record as StatoEventoArch, campi)
       case 'tessera': return this.applicaTessera(tx, d.record as CralTesseraParam, campi)
       case 'quotaAnno': return this.applicaQuotaAnno(tx, v.tipo, d.record as { anno: number; importo: number }, campi, c)
@@ -1180,6 +1230,29 @@ export class PgCralRepository implements ICralRepository {
     }
     if (!cur) throw new Salta('la confezione non c\'è più')
     return this.aggiornaCampi(campi, toConfezione(cur) as unknown as Record<string, unknown>, set => tx.update(schema.cralConfezioni).set(set).where(eq(schema.cralConfezioni.id, t.id)))
+  }
+
+  /** 0032: un'unita' di misura arrivata da un altro ambiente. Grandezza e fattore di una in uso qui non cambiano. */
+  private async applicaUnita(tx: TX, tipo: string, u: UnitaArch, campi: CampoVar[]) {
+    const [cur] = await tx.select().from(schema.cralUnita).where(eq(schema.cralUnita.id, u.id))
+    if (tipo !== 'MODIFICA') {
+      if (cur) throw new Salta('l\'unità di misura c\'è già')
+      await tx.insert(schema.cralUnita).values({
+        id: u.id, nome: u.nome, simbolo: u.simbolo, grandezza: u.grandezza, fattore: String(u.fattore), decimali: u.decimali,
+        confezionabile: u.confezionabile, sistema: false, attiva: u.attiva, ordine: u.ordine,
+      })
+      return { fatti: 1, saltati: [] }
+    }
+    if (!cur) throw new Salta('l\'unità di misura non c\'è più')
+    const prima = toUnita(cur)
+    const dopo = { ...prima, ...Object.fromEntries(campi.map(x => [x.campo, x.dopo])) } as typeof prima
+    const eventi = await tx.select({ config: schema.cralIniziative.config }).from(schema.cralIniziative)
+    const e = erroreModificaUnita(prima, dopo, eventi.some(x => unitaUsate(x.config as ConfigEvento).has(u.id)))
+    if (e) throw new Salta(e === 'UNITA_IN_USO' ? 'unità in uso qui: grandezza, fattore e decimali non cambiano' : 'unità di partenza: grandezza e fattore non cambiano')
+    return this.aggiornaCampi(campi, prima as unknown as Record<string, unknown>, set => {
+      if (set['fattore'] !== undefined) set['fattore'] = String(set['fattore'])
+      return tx.update(schema.cralUnita).set(set).where(eq(schema.cralUnita.id, u.id))
+    })
   }
 
   /** 0030: uno stato degli eventi arrivato da un altro ambiente. */
@@ -1376,7 +1449,7 @@ export class PgCralRepository implements ICralRepository {
       if (cur) throw new Salta('la quota c\'è già: reimporta per vedere le differenze')
       await tx.insert(schema.cralQuote).values({
         anno: q.anno, socioId: socio, modo: modo(q.modo), mesi: q.mesi, importi: q.importi, pagataIl: q.pagataIl, versatoUnica: q.versatoUnica, note: q.note,
-        stato: q.stato ?? 'DOVUTA', motivo: (q.stato ?? 'DOVUTA') === 'DOVUTA' ? '' : (q.motivo ?? ''), updatedBy: c.userId,
+        stato: q.stato ?? 'DOVUTA', motivo: (q.stato ?? 'DOVUTA') === 'DOVUTA' ? '' : (q.motivo ?? ''), reso: q.reso ?? null, updatedBy: c.userId,
       })
       return { fatti: 1, saltati }
     }
@@ -1402,6 +1475,10 @@ export class PgCralRepository implements ICralRepository {
     const [cur] = await tx.select().from(schema.cralIniziative).where(eq(schema.cralIniziative.id, e.id))
     const accetta = new Set(tipo === 'MODIFICA' ? campi.map(x => x.campo) : ['partecipanti', 'scelte', 'carichi', 'richieste'])
     let scritti = 0
+    // 0032: le unita' di misura dei prodotti devono esserci qui (sezione Parametri e tabelle)
+    const unitaQui = new Set((await tx.select({ id: schema.cralUnita.id }).from(schema.cralUnita)).map(x => x.id))
+    const manca = [...unitaUsate(e.config as ConfigEvento)].filter(id => !unitaQui.has(id))
+    if (manca.length) throw new Salta(`unità di misura non presenti qui: ${manca.join(', ')} (sezione Parametri e tabelle)`)
     if (tipo !== 'MODIFICA') {
       if (cur) throw new Salta('l\'evento c\'è già')
       const [t] = await tx.select({ id: schema.cralTipi.id }).from(schema.cralTipi).where(eq(schema.cralTipi.id, e.tipo))
@@ -1472,7 +1549,7 @@ export class PgCralRepository implements ICralRepository {
       const rr = e.richieste.map(r => ({ ...r, persona: mappa(r.persona) })).filter(r => ok.has(r.persona))
       if (rr.length < e.richieste.length) saltati.push(`${e.richieste.length - rr.length} richieste di persone non presenti`)
       for (const r of rr) {
-        const val = { socioId: r.persona, articolo: r.art, quantita: r.qta, dataRichiesta: r.dataRich, stato: r.stato, dataConsegna: r.dataCons, modo: r.modo, pagato: r.pagato, sconto: r.sconto, note: r.note, updatedBy: c.userId, updatedAt: new Date() }
+        const val = { socioId: r.persona, articolo: r.art, quantita: r.qta, dataRichiesta: r.dataRich, stato: r.stato, dataConsegna: r.dataCons, modo: r.modo, pagato: r.pagato, sconto: r.sconto, note: r.note, versato: r.versato ?? null, reso: r.reso ?? null, updatedBy: c.userId, updatedAt: new Date() }
         await tx.insert(schema.cralRichieste).values({ id: r.id, iniziativaId: e.id, ...val, createdBy: c.userId })
           .onConflictDoUpdate({ target: schema.cralRichieste.id, set: val, where: sql`${schema.cralRichieste.iniziativaId} = ${e.id}` })
       }
@@ -1521,6 +1598,19 @@ function toTipologia(r: typeof schema.cralTipologieProdotto.$inferSelect): CralT
 }
 function toConfezione(r: typeof schema.cralConfezioni.$inferSelect): CralConfezioneRow {
   return { id: r.id, nome: r.nome, attiva: r.attiva, ordine: r.ordine }
+}
+function toUnita(r: typeof schema.cralUnita.$inferSelect): CralUnitaRow {
+  return {
+    id: r.id, nome: r.nome, simbolo: r.simbolo, grandezza: r.grandezza as Grandezza, fattore: Number(r.fattore), decimali: r.decimali,
+    confezionabile: r.confezionabile, sistema: r.sistema, attiva: r.attiva, ordine: r.ordine,
+  }
+}
+/** Codice di un'unita' nuova: dal simbolo, minuscolo, al massimo 8 caratteri; se c'e' gia', con un numero. */
+function codiceUnita(t: string, usati: Set<string>): string {
+  const b = t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '').slice(0, 6) || 'u'
+  let id = b, k = 2
+  while (usati.has(id)) id = `${b}${k++}`
+  return id
 }
 function toAnag(r: Record<string, unknown>): CralAnagraficaRow {
   const d = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null)
@@ -1592,17 +1682,17 @@ function toRichiesta(r: typeof schema.cralRichieste.$inferSelect, _u: Map<string
   return {
     id: r.id, persona: r.socioId, art: r.articolo, qta: r.quantita, dataRich: r.dataRichiesta,
     stato: r.stato as CralRichiestaRow['stato'], dataCons: r.dataConsegna, modo: r.modo as CralRichiestaRow['modo'],
-    pagato: r.pagato, sconto: r.sconto ?? null, note: r.note,
+    pagato: r.pagato, sconto: r.sconto ?? null, note: r.note, versato: r.versato ?? null, reso: r.reso ?? null,
   }
 }
 function toQuota(r: typeof schema.cralQuote.$inferSelect): CralQuotaRow {
   return {
     modo: r.modo as CralQuotaRow['modo'], mesi: r.mesi, pagataIl: r.pagataIl, note: r.note, importi: r.importi ?? Array<number>(12).fill(0), versatoUnica: r.versatoUnica ?? null,
-    stato: (r.stato ?? 'DOVUTA') as CralStatoQuota, motivo: r.motivo ?? '',
+    stato: (r.stato ?? 'DOVUTA') as CralStatoQuota, motivo: r.motivo ?? '', reso: r.reso ?? null,
   }
 }
 const quotaVuota = (modo: CralQuotaRow['modo']): CralQuotaRow =>
-  ({ modo, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '', stato: 'DOVUTA', motivo: '' })
+  ({ modo, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '', stato: 'DOVUTA', motivo: '', reso: null })
 function toIniz(
   i: RigaIniz, part: Array<typeof schema.cralIniziativePartecipanti.$inferSelect>, sce: Array<typeof schema.cralScelte.$inferSelect>,
   car: Array<typeof schema.cralCarichi.$inferSelect>, ric: Array<typeof schema.cralRichieste.$inferSelect>, utenti: Map<string, string>,

@@ -13,6 +13,7 @@
 //   POST   /tipi | PATCH /tipi/:id             tipi di evento
 //   POST   /tipologie | PATCH /tipologie/:id   tipologie di prodotto
 //   POST   /confezioni | PATCH /confezioni/:id tipi di confezione (0031)
+//   POST   /unita | PATCH /unita/:id           unita' di misura (0032: grandezza, fattore, decimali)
 //   POST   /stati-evento | PATCH /stati-evento/:id   stati degli eventi (0030: nome, colore, regola, attivo)
 //   PUT    /stati-evento/ordine                { ids[] } ordine degli stati
 //   PUT    /parametri/tessera                  formato della tessera
@@ -32,9 +33,9 @@
 //   POST   /iniziative/:id/scelte              { voci[] } import, predefinita
 //   POST   /iniziative/:id/carichi             carico di biglietti
 //   POST   /iniziative/:id/richieste           richiesta di biglietti
-//   PATCH  /iniziative/:id/richieste/:rid      consegna, annulla, pagato, sconto
+//   PATCH  /iniziative/:id/richieste/:rid      consegna, annulla, pagato, versato, restituito, sconto
 //   PUT    /quote-anno/:anno                   { importo }
-//   PATCH  /quote/:anno/:socio                 { modo?, mesi?, pagataIl?, note? }
+//   PATCH  /quote/:anno/:socio                 { modo?, mesi?, importi?, pagataIl?, versatoUnica?, reso?, note? }
 //   POST   /quote/:anno/trattenuta             { mese } rata del mese per chi ha la trattenuta
 //   POST   /quote/:anno/allinea                { voci[] } «Allinea soci»: quota dovuta, esente o non dovuta (0028)
 //   POST   /soci/tipologia                     { ids, tipo } tipologia in blocco
@@ -61,7 +62,7 @@ import { PgAuditRepository } from '../db/repositories/PgAuditRepository.js'
 import type { CralErrore, CralOperazioneImport, CralPatchContatti, CralQuotaRow } from '../db/IRepository.js'
 import {
   abbina, allineaQuoteSchema, azioneVietata, azioniScelta, copiaEventoSchema, erroreAllinea, erroreDati, erroreIniziativa, erroreLuogo, iniziativaSchema, statoEventoSchema,
-  type AzioneEvento, parametriTesseraSchema, riga, sceltaSchema, scontoPersonale,
+  unitaSchema, type UnitaMisura, type AzioneEvento, parametriTesseraSchema, riga, sceltaSchema, scontoPersonale,
   unisciDati, usiTolti, type AnagraficaCral, type DatiScelta, type ConfigEvento, type Modalita,
 } from '../lib/cral.js'
 import { leggiFogli, MAX_BYTE_FILE } from '../services/cral/fogli.js'
@@ -322,6 +323,22 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     await audit(request, 'CRAL_CONFEZIONE_MODIFICATA', id, { campi: Object.keys(b) })
     return reply.send({ confezione: r })
   })
+  // 0032: unita' di misura. Una in uso negli eventi non cambia grandezza, fattore ne' (in meno) decimali; quelle di partenza restano
+  app.post('/unita', admin, async (request, reply) => {
+    const b = unitaSchema.parse(request.body)
+    const r = await repo.creaUnita(b)
+    await audit(request, 'CRAL_UNITA_CREATA', r.id, { grandezza: r.grandezza })
+    return reply.code(201).send({ unita: r })
+  })
+  app.patch('/unita/:id', admin, async (request, reply) => {
+    const { id } = z.object({ id: z.string().regex(/^[a-z0-9]{1,8}$/) }).parse(request.params)
+    const b = unitaSchema.partial().extend({ attiva: z.boolean().optional() }).strict().parse(request.body)
+    const r = await repo.aggiornaUnita(id, b)
+    if (!r) return reply.code(404).send({ error: 'UNITA_NON_TROVATA' })
+    if (typeof r === 'string') return reply.code(409).send({ error: r })
+    await audit(request, 'CRAL_UNITA_MODIFICATA', id, { campi: Object.keys(b) })
+    return reply.send({ unita: r })
+  })
   app.put('/parametri/tessera', admin, async (request, reply) => {
     const t = parametriTesseraSchema.parse(request.body)
     await repo.salvaTessera(t, uid(request))
@@ -522,7 +539,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     if (modalita && !ini) return reply.code(404).send({ error: 'EVENTO_NON_TROVATO' })
     if (modalita && ini && !modalita.includes(ini.modalita)) return reply.code(400).send({ error: 'TRACCIATO_NON_ADATTO' })
     const st = await repo.stato()
-    const conPersone = ['T2', 'T3', 'T5'].includes(b.tracciato) && b.ids.length > 0
+    const conPersone = ['T2', 'T3', 'T5', 'T8'].includes(b.tracciato) && b.ids.length > 0
     const scelti = new Set(b.ids)
     const persone = conPersone ? st.soci.filter(s => scelti.has(s.id) && s.stato !== 'ELIMINATO') : []
     const m = costruisciModello(b.tracciato, st, ini, persone, b.anno ?? new Date().getFullYear())
@@ -537,7 +554,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     if (!imp) return reply.code(404).send({ error: 'ANNO_NON_IMPOSTATO' })
     const scelti = new Set(b.ids)
     const righe = st.soci.filter(s => scelti.has(s.id)).map(s => ({
-      s, q: st.quote[String(b.anno)]?.[s.id] ?? { modo: s.matricola ? 'TRATTENUTA' as const : 'UNICA' as const, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '', stato: 'DOVUTA' as const, motivo: '' },
+      s, q: st.quote[String(b.anno)]?.[s.id] ?? { modo: s.matricola ? 'TRATTENUTA' as const : 'UNICA' as const, mesi: Array<boolean>(12).fill(false), importi: Array<number>(12).fill(0), pagataIl: null, versatoUnica: null, note: '', stato: 'DOVUTA' as const, motivo: '', reso: null },
     }))
     await audit(request, 'CRAL_EXPORT_QUOTE', String(b.anno), { soci: righe.length, ambiente: ambienteDi(request) })
     return reply.send({ ambiente: ambienteDi(request), base64: foglioQuote(b.anno, imp, righe).toString('base64') })
@@ -649,7 +666,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
   // ── Eventi ─────────────────────────────────────────────────
   async function salvaEvento(request: FastifyRequest, reply: FastifyReply, id: string | null) {
     const i = iniziativaSchema.parse(request.body)
-    const err = erroreIniziativa(i)
+    const err = erroreIniziativa(i, await repo.unitaElenco())
     if (err) return reply.code(400).send({ error: err })
     if (id) {
       const prima = await repo.iniziativa(id)
@@ -682,7 +699,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
   // scelte riportate nascono nella stessa transazione. L'origine puo' essere archiviata (l'evento dell'anno prima).
   app.post('/iniziative/copia', admin, async (request, reply) => {
     const b = copiaEventoSchema.parse(request.body)
-    const err = erroreIniziativa(b.evento)
+    const err = erroreIniziativa(b.evento, await repo.unitaElenco())
     if (err) return reply.code(400).send({ error: err })
     const r = await repo.copiaIniziativa(b.da, b.evento, b.partecipanti, b.scelte, uid(request))
     if (typeof r === 'string') return errore(reply, r)
@@ -722,10 +739,10 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
   /** I dati salvati di una persona, senza la fonte (che non e' un dato). */
   const senzaFonte = (x: Record<string, unknown> | undefined) => { if (!x) return undefined; const { fonte: _f, ...d } = x; return d }
   /** Unisce e valida i dati di una scelta contro la config dell'evento. */
-  function datiValidi(prima: Record<string, unknown> | undefined, patch: DatiScelta, config: ConfigEvento): DatiScelta | string {
+  function datiValidi(prima: Record<string, unknown> | undefined, patch: DatiScelta, config: ConfigEvento, unita: readonly UnitaMisura[]): DatiScelta | string {
     const { fonte: _f, ...vecchi } = (prima ?? {}) as Record<string, unknown>
     const uniti = unisciDati(sceltaSchema.parse(vecchi), patch)
-    return erroreDati(uniti, config) ?? uniti
+    return erroreDati(uniti, config, unita) ?? uniti
   }
 
   app.patch('/iniziative/:id/scelte/:socio', admin, async (request, reply) => {
@@ -733,7 +750,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     const b = z.object({ dati: sceltaSchema, fonte: FONTE.default('manuale') }).parse(request.body)
     const i0 = await eventoModificabile(reply, id)
     if (!i0) return
-    const d = datiValidi(i0.scelte[socio], b.dati, i0.config as ConfigEvento)
+    const d = datiValidi(i0.scelte[socio], b.dati, i0.config as ConfigEvento, await repo.unitaElenco())
     if (typeof d === 'string') return reply.code(400).send({ error: d })
     // 26.11.23.1: la sede di consegna e' una sede dell'elenco
     const eL = d.luogo ? erroreLuogo(d.luogo, (i0.scelte[socio] as { luogo?: unknown } | undefined)?.luogo, i0.modalita as Modalita, await repo.sediElenco()) : null
@@ -756,8 +773,9 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     const voci = []
     const azioni = new Set<AzioneEvento>()
     const sedi = b.voci.some(v => v.dati.luogo) ? await repo.sediElenco() : []
+    const unita = await repo.unitaElenco()
     for (const v of b.voci) {
-      const d = datiValidi(v.sostituisci ? undefined : i.scelte[v.socio], v.dati, i.config as ConfigEvento)
+      const d = datiValidi(v.sostituisci ? undefined : i.scelte[v.socio], v.dati, i.config as ConfigEvento, unita)
       if (typeof d === 'string') return reply.code(400).send({ error: d, socio: v.socio })
       const eL = d.luogo ? erroreLuogo(d.luogo, (i.scelte[v.socio] as { luogo?: unknown } | undefined)?.luogo, i.modalita as Modalita, sedi) : null
       if (eL) return reply.code(400).send({ error: eL, socio: v.socio })
@@ -805,6 +823,8 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
       stato: z.enum(['ATTESA', 'CONSEGNATA', 'ANNULLATA']).optional(), dataCons: DATA.nullable().optional(),
       modo: z.enum(['MANO', 'EMAIL']).optional(), pagato: z.boolean().optional(), sconto: scontoPersonale.nullable().optional(),
       note: riga(300).optional(),
+      // 0032: versato (null = torna al vecchio «pagato») e restituito, in centesimi
+      versato: z.number().int().min(0).max(100_000_000).nullable().optional(), reso: z.number().int().min(0).max(100_000_000).nullable().optional(),
     }).parse(request.body)
     if (b.stato === 'CONSEGNATA' && !b.dataCons) return reply.code(400).send({ error: 'DATA_CONSEGNA_MANCANTE' })
     if (b.stato && b.stato !== 'CONSEGNATA') b.dataCons = null
@@ -834,6 +854,9 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     const b = z.object({
       modo: z.enum(['UNICA', 'MENSILE', 'TRATTENUTA']).optional(), mesi: z.array(z.boolean()).length(12).optional(),
       pagataIl: DATA.nullable().optional(), note: riga(300).optional(),
+      // 26.12.05: importi scritti a mano (anche parziali o in piu'), unica soluzione e restituito
+      importi: z.array(z.number().int().min(0).max(10_000_000)).length(12).optional(),
+      versatoUnica: z.number().int().min(0).max(10_000_000).nullable().optional(), reso: z.number().int().min(0).max(10_000_000).nullable().optional(),
     }).parse(request.body)
     const s = await repo.socio(socio)
     if (!s) return errore(reply, 'SOCIO_NON_TROVATO')

@@ -13,12 +13,13 @@ import type { Iniziativa, PatchScelta, Persona, StatoPeriodo } from './tipi'
 import type { Permessi } from './logica'
 import {
   CAT_SCONTO_1, GRUPPI, RELAZIONI, aCaricoDi, catSconto, destinatari, contiTurni, dovutoTurni, etichettaPers, fmtData,
-  fmtEuro, fmtImp, fmtSconto, ggmm, haSconto, iscrittoTurni, nominativo, norm, normNome, occupati, oggi, pagaPer, parseEuro, periodiDovuti,
-  persDi, persona, quotaDi, regolaCat, regolaTurni, relDi, riassuntoSconti, rifAutomatico, rifDi, sociDi, statoPer,
+  fmtEuro, fmtSconto, ggmm, haSconto, iscrittoTurni, nominativo, norm, normNome, occupati, oggi, pagaPer, parseEuro, periodiDovuti,
+  persDi, persona, quotaDi, regolaCat, regolaTurni, relDi, riassuntoSconti, rifAutomatico, rifDi, sociDi, statoPer, saldoTurni,
 } from './logica'
+import { CellaVersato } from './Versamenti'
 import { ScontoPersonaleModal } from './Sconti'
 import { SceltaFile, modelliEvento, useFoglio } from './ImportEvento'
-import { D, Ico, Modale, Origine, Pill, avviso, btnPrimario, btnSecondario, cardCls, etichettaCls, inputCls, inputW, thCls, useCral, Scorrevole } from './ui'
+import { D, Ico, Modale, Origine, Pill, avviso, btnPrimario, btnSecondario, cardCls, etichettaCls, inputCls, thCls, useCral, Scorrevole } from './ui'
 
 const STATI_PER: Record<StatoPeriodo, [string, string]> = {
   '': ['—', 'text-slate-500'], P: ['Prenotata', 'text-indigo-300 border-indigo-700'], F: ['Frequentata', 'text-emerald-300 border-emerald-700'], T: ['Tolta', 'text-red-300 border-red-900 line-through'],
@@ -36,7 +37,8 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
   const c = useMemo(() => contiTurni(db, ini), [db, ini])
   const q = norm(cerca)
   const ver = (s: Persona) => ini.scelte[s.id]?.versato ?? 0
-  const saldo = (s: Persona) => dovutoTurni(db, ini, s) - ver(s)
+  // 26.12.05: il restituito riapre il saldo di chi ha versato in più
+  const saldo = (s: Persona) => saldoTurni(db, ini, s).saldo
   const cmp = (a: Persona, b: Persona) => (ord === 'saldo' ? saldo(b) - saldo(a) : ord === 'tip' ? GRUPPI.indexOf(a.tipo) - GRUPPI.indexOf(b.tipo) : 0) || nominativo(a).localeCompare(nominativo(b))
   const lista = c.dest.filter(s => (!q || norm(`${nominativo(s)} ${s.id} ${aCaricoDi(db, ini, s)}`).includes(q)) &&
     (!solo || (solo === 'iscritti' ? iscrittoTurni(ini, s.id) : solo === 'saldo' ? saldo(s) > 0 : solo === 'forzati' ? !!persDi(ini, s.id) : pagaPer(statoPer(ini, s.id, solo))))).sort(cmp)
@@ -83,15 +85,14 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
               <option value="" disabled={!perm.raccolta}>—</option><option value="P">Prenotata</option><option value="F">Frequentata</option><option value="T">Tolta</option></select></td>
         })}
         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-slate-100">{dov ? fmtEuro(dov) : <span className="text-slate-600">—</span>}</td>
-        <td className="px-3 py-1.5 text-right"><input inputMode="decimal" disabled={!perm.gestione} className={inputW + ' py-1 w-24 text-right tabular-nums'} defaultValue={v ? fmtImp(v) : ''} key={`${s.id}-${v}`} placeholder="0,00"
-          onBlur={e => { const x = parseEuro(e.target.value || '0'); if (x === null) { avviso('Importo non valido', 'error'); return } if (x !== v) aggiorna(s.id, { versato: x || null }) }} /></td>
-        <td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${dov - v > 0 ? 'text-amber-400' : dov - v < 0 ? 'text-cyan-300' : 'text-slate-500'}`}>{dov || v ? fmtEuro(dov - v) : '—'}</td>
+        <td className="px-3 py-1.5 text-right"><CellaVersato senzaChip s={saldoTurni(db, ini, s)} disabled={!perm.gestione} etichetta={nominativo(s)} onVersato={x => aggiorna(s.id, { versato: x || null })} onReso={x => aggiorna(s.id, { reso: x || null })} /></td>
+        <td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap ${saldo(s) > 0 ? 'text-amber-400' : saldo(s) < 0 ? 'text-cyan-300' : 'text-slate-500'}`}>{dov || v ? fmtEuro(saldo(s)) : '—'}{(sc1?.reso ?? 0) > 0 && <div className="text-[10px] text-slate-500">restituiti {fmtEuro(sc1!.reso!)}</div>}</td>
         <td className="px-3 py-1.5"><input disabled={!perm.gestione} className={inputCls + ' py-1 text-xs min-w-[140px]'} defaultValue={sc1?.note ?? ''} key={`${s.id}-n-${sc1?.note ?? ''}`} maxLength={500} placeholder={iscrittoTurni(ini, s.id) ? 'Es. allungamento richiesto' : ''}
           onBlur={e => { if (e.target.value !== (sc1?.note ?? '')) aggiorna(s.id, { note: e.target.value || null }) }} /></td>
       </tr>)
   }
   const testaGruppo = (g: { k: string; r: Persona | null; membri: Persona[] }) => {
-    const dov = somma(g, s => dovutoTurni(db, ini, s)), v = somma(g, ver)
+    const dov = somma(g, s => dovutoTurni(db, ini, s)), v = somma(g, ver), sal = somma(g, saldo)
     const n = g.membri.length === 1 ? '1 iscritto' : `${g.membri.length} iscritti`
     return (
       <tr key={`g-${g.k}`} className="bg-slate-800/50 border-t border-slate-700">
@@ -101,14 +102,14 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
         </td>
         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-white font-medium">{dov ? fmtEuro(dov) : '—'}</td>
         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-slate-300">{v ? fmtEuro(v) : '—'}</td>
-        <td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap font-medium ${dov - v > 0 ? 'text-amber-400' : dov - v < 0 ? 'text-cyan-300' : 'text-slate-500'}`}>{dov || v ? fmtEuro(dov - v) : '—'}</td>
+        <td className={`px-3 py-2 text-right tabular-nums whitespace-nowrap font-medium ${sal > 0 ? 'text-amber-400' : sal < 0 ? 'text-cyan-300' : 'text-slate-500'}`}>{dov || v ? fmtEuro(sal) : '—'}</td>
         <td className="px-3 py-2 text-xs text-slate-500">{g.membri.length > 1 ? 'totale famiglia' : ''}</td>
       </tr>)
   }
-  const riquadri: Array<[string, string, string]> = [['Iscritti', String(c.isc.length), 'text-white'], ['Settimane', String(c.settimane), 'text-white'], ['Dovuto', fmtEuro(c.dovuto), 'text-white'], ['Versato', fmtEuro(c.versato), 'text-emerald-300'], ['Da incassare', fmtEuro(Math.max(0, c.dovuto - c.versato)), c.dovuto > c.versato ? 'text-amber-400' : 'text-white']]
+  const riquadri: Array<[string, string, string]> = [['Iscritti', String(c.isc.length), 'text-white'], ['Settimane', String(c.settimane), 'text-white'], ['Dovuto', fmtEuro(c.dovuto), 'text-white'], ['Versato', fmtEuro(c.versato), 'text-emerald-300'], ['Da incassare', fmtEuro(c.daIncassare), c.daIncassare ? 'text-amber-400' : 'text-white'], ['In più da restituire', fmtEuro(c.inPiu), c.inPiu ? 'text-sky-300' : 'text-slate-500']]
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {riquadri.map(([l, n, k]) => <div key={l} className={`${cardCls} px-4 py-3`}><p className={etichettaCls}>{l}</p><p className={`text-xl font-semibold tabular-nums mt-1 ${k}`}>{n}</p></div>)}
       </div>
       <div className={`${cardCls} px-5 py-3 flex flex-wrap gap-x-6 gap-y-2 items-center text-sm`}>
@@ -149,7 +150,7 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
             {!lista.length && <tr><td colSpan={20} className="px-5 py-10 text-center text-slate-500">{ini.modoPart === 'SINGOLI' ? 'Nessun iscritto: usa «Nuovo partecipante» o «Importa iscrizioni».' : 'Nessuno con questi filtri.'}</td></tr>}
           </tbody>
         </table></Scorrevole>
-        <p className="px-5 py-3 border-t border-slate-800 text-xs text-slate-500">Prenotata e Frequentata si pagano per intero, anche con pochi giorni di presenza. «Tolta» = settimana prenotata ma non fatta: non si paga. Un allungamento è una settimana in più messa a «Prenotata». La quota è piena o scontata secondo la tipologia della persona di riferimento; il pulsante sotto la quota mette uno sconto personale (percentuale, importo fisso o nessuno) per un solo iscritto. Saldo negativo = versato in più (da restituire o compensare).</p>
+        <p className="px-5 py-3 border-t border-slate-800 text-xs text-slate-500">Prenotata e Frequentata si pagano per intero, anche con pochi giorni di presenza. «Tolta» = settimana prenotata ma non fatta: non si paga. Un allungamento è una settimana in più messa a «Prenotata». La quota è piena o scontata secondo la tipologia della persona di riferimento; il pulsante sotto la quota mette uno sconto personale (percentuale, importo fisso o nessuno) per un solo iscritto. Versato: «30» lo sostituisce, «+30» si somma. Saldo negativo = versato in più: «restituito…» registra quanto si rende e riporta il saldo a zero.</p>
       </div>
       {spPer && <ScontoPersonaleModal titolo={`Sconto · ${nominativo(spPer)}`} sotto={`${periodiDovuti(ini, spPer.id)} settimane · quota piena ${fmtEuro(ini.quota)}`} regola={regolaTurni(db, ini, spPer)} valore={persDi(ini, spPer.id)} lordo={periodiDovuti(ini, spPer.id) * ini.quota} onClose={() => setSpPer(null)}
         onSalva={v => { aggiorna(spPer.id, { scontoPers: v }); setSpPer(null); avviso(v ? 'Sconto personale salvato' : 'Sconto automatico') }} />}

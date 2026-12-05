@@ -15,13 +15,16 @@ import {
   riassuntoSconti, riepilogo, righeOrdiniPerSede, sedeBreve, sedeNome, tipNome, totaleSocio,
   REGOLE, annullato, frasePermessi, permessi, statoDi, type CopiaPronta,
   conLuogo, consegnaAltrove, sedeConsegna,
-  breveConfezioni, colonneOrdine, conDecimali, sottoColonna, misura, umFormato, confezioniDi, etichettaFormato, formati, nomeConfezione, testoConfezioni, umDi, valoreColonna, type ColonnaOrdine,
+  breveConfezioni, chiaveColonna, colonneOrdine, sottoColonna, misura, umFormato, confezioniDi, etichettaFormato, formati, nomeConfezione, testoConfezioni, umDi, valoreColonna, type ColonnaOrdine,
+  aStima, conConguaglio, daPesare, fissaPagato, fmtQuantita, importoMano, importoRiga, prezzoDi, previstoNetto, previstoRiga, qtaReale, saldoOrdine,
 } from './logica'
+import { fmtMisura, leggiMisura, misurabile, simbolo, unitaDi } from './unita'
+import { CellaVersato } from './Versamenti'
 import { CopiaEventoModal } from './CopiaEvento'
 import { ScontiTipologia, ScontoPersonaleModal, scontiDaTxt, scontiInTxt, scontiTxtOk, type ScontiTxt } from './Sconti'
 import { TurniCorpo, IscrizioniImportModal, type NomeCella } from './Turni'
 import { MagazzinoCorpo } from './Magazzino'
-import { ModuloRisposteModal, OrdiniImportModal, PartecipantiImportModal } from './ImportEvento'
+import { ModuloRisposteModal, OrdiniImportModal, PartecipantiImportModal, PesiImportModal } from './ImportEvento'
 import { NuovoSocioModal } from './SociTab'
 import {
   Campo, Conferma, D, DiChi, Ico, Interruttore, Modale, Origine, Pill, StatoChip, TipoChip, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario,
@@ -63,8 +66,8 @@ export function IniziativeTab() {
           const mod = i.modalita
           const ann = annullato(db, i)
           let testo: string, pct: number
-          if (mod === 'ORDINE') { const c = contiOrdine(db, i); pct = c.totale ? Math.round(100 * c.incassato / c.totale) : 0; testo = `${c.ord.length} ordini · ${fmtQ(c.pezzi)} pezzi · ${fmtEuro(c.totale)}${c.sconti ? ` (sconti ${fmtEuro(c.sconti)})` : ''} (incassato ${fmtEuro(c.incassato)})` }
-          else if (mod === 'TURNI') { const c = contiTurni(db, i); pct = c.dovuto ? Math.min(100, Math.round(100 * c.versato / c.dovuto)) : 0; testo = `${c.isc.length} iscritti · ${c.settimane} settimane · ${fmtEuro(c.dovuto)} (versato ${fmtEuro(c.versato)})` }
+          if (mod === 'ORDINE') { const c = contiOrdine(db, i); pct = c.totale ? Math.min(100, Math.round(100 * Math.max(0, c.totale - c.daIncassare) / c.totale)) : 0; testo = `${c.ord.length} ordini · ${fmtEuro(c.totale)}${c.sconti ? ` (sconti ${fmtEuro(c.sconti)})` : ''} · versato ${fmtEuro(c.versato)}${c.daIncassare ? ` · manca ${fmtEuro(c.daIncassare)}` : ''}${c.inPiu ? ` · in più ${fmtEuro(c.inPiu)}` : ''}${c.daPesare ? ` · ${c.daPesare} da pesare` : ''}` }
+          else if (mod === 'TURNI') { const c = contiTurni(db, i); pct = c.dovuto ? Math.min(100, Math.round(100 * Math.max(0, c.dovuto - c.daIncassare) / c.dovuto)) : 0; testo = `${c.isc.length} iscritti · ${c.settimane} settimane · ${fmtEuro(c.dovuto)} (versato ${fmtEuro(c.versato)}${c.inPiu ? ` · in più ${fmtEuro(c.inPiu)}` : ''})` }
           else if (mod === 'MAGAZZINO') { const c = Object.values(contiMagazzino(i)); const car = c.reduce((a, x) => a + x.car, 0), con = c.reduce((a, x) => a + x.con, 0), att = c.reduce((a, x) => a + x.att, 0); pct = car ? Math.round(100 * con / car) : 0; testo = `${con} consegnati su ${car} caricati · ${att} in attesa` }
           else { const dest = destinatari(db, i); const n = dest.filter(s => mod === 'SCELTA' ? i.scelte[s.id]?.opz : i.scelte[s.id]?.consegnato).length; pct = dest.length ? Math.round(100 * n / dest.length) : 0; testo = mod === 'SCELTA' ? `${n} scelte su ${dest.length}` : `${n} consegne su ${dest.length}` }
           const mag = mod === 'MAGAZZINO' ? contiMagazzino(i) : null
@@ -78,7 +81,7 @@ export function IniziativeTab() {
                 {mod === 'NESSUNA' && <span className="text-[11px] px-2 py-0.5 rounded-md border border-slate-700 text-slate-400">Nessuna scelta · solo consegna</span>}
                 {mod === 'TURNI' && <><span className="text-[11px] px-2 py-0.5 rounded-md border border-sky-900/70 text-sky-200 tabular-nums">{i.periodi.length} settimane · {fmtData(i.periodi[0]?.dal)} – {fmtData(i.periodi[i.periodi.length - 1]?.al)}</span><span className="text-[11px] px-2 py-0.5 rounded-md border border-sky-900/70 text-sky-200 tabular-nums">{fmtEuro(i.quota)} a settimana{riassuntoSconti(i) ? ` · sconti: ${riassuntoSconti(i)}` : ''}</span></>}
                 {mag && i.articoli.map(a => <span key={a.id} className="text-[11px] px-2 py-0.5 rounded-md border border-rose-900/70 text-rose-200 tabular-nums">{a.nome} · {mag[a.id]?.giac ?? 0} in giacenza</span>)}
-                {mod === 'ORDINE' && gruppiProdotti(i).map(g => <span key={g.tip} className="text-[11px] px-2 py-0.5 rounded-md border border-pink-900/70 text-pink-200 tabular-nums">{tipNome(db, g.tip)} · {g.prod.length > 1 ? `${g.prod.length} formati da ${fmtEuro(Math.min(...g.prod.map(p => p.prezzo)))}` : `${g.prod[0]!.nome} ${fmtEuro(g.prod[0]!.prezzo)}${perUnita(g.prod[0]!)}`}</span>)}
+                {mod === 'ORDINE' && gruppiProdotti(i).map(g => <span key={g.tip} className="text-[11px] px-2 py-0.5 rounded-md border border-pink-900/70 text-pink-200 tabular-nums">{tipNome(db, g.tip)} · {g.prod.length > 1 ? `${g.prod.length} formati da ${fmtEuro(Math.min(...g.prod.map(p => prezzoDi(p))))}` : `${g.prod[0]!.nome} ${fmtEuro(prezzoDi(g.prod[0]!))}${perUnita(g.prod[0]!)}`}</span>)}
               </div>
               <div>
                 <div className="flex justify-between gap-3 text-xs text-slate-400 mb-1 tabular-nums"><span>{testo}</span><span>{pct}%</span></div>
@@ -95,19 +98,25 @@ export function IniziativeTab() {
 // ── Maschera dell'evento ─────────────────────────────────────
 type ProdTxt = Prodotto & { prezzoTxt: string; maxTxt: string; contTxt: string
   /** 26.11.25: formati di confezione come si scrivono (quanto contiene, con la virgola) */
-  formTxt: Array<{ id: string; tipo: string; qTxt: string }> }
+  formTxt: Array<{ id: string; tipo: string; qTxt: string }>
+  /** 26.12.05: prezzo definitivo (fattura), vuoto = vale il prezzo */
+  prezzoDefTxt: string }
 /** Un numero positivo con la virgola o il punto (formati di confezione). */
 const misuraOk = (t: string) => /^\d+([.,]\d{1,2})?$/.test(t.trim()) && +t.trim().replace(',', '.') > 0
 /**
  * 26.11.25.3: al pezzo con un contenuto (es. 1 kg) i formati si scrivono nell'unità del contenuto
  * (sacco da 2 kg) e si salvano in pezzi (2): il fattore è il contenuto, altrimenti 1.
  */
-const contForm = (p: Pick<ProdTxt, 'unita' | 'contTxt'>): number => (p.unita === 'pz' && /^\d+([.,]\d+)?$/.test(p.contTxt.trim()) ? +p.contTxt.trim().replace(',', '.') : 0)
+/** 0032: unità a conteggio (pezzo, bottiglia…): i formati sono numeri interi di pezzi. */
+const aConteggio = (p: Pick<ProdTxt, 'unita'>): boolean => !misurabile(unitaDi(p.unita))
+const contForm = (p: Pick<ProdTxt, 'unita' | 'contTxt'>): number => (aConteggio(p) && /^\d+([.,]\d+)?$/.test(p.contTxt.trim()) ? +p.contTxt.trim().replace(',', '.') : 0)
 const fattoreForm = (p: Pick<ProdTxt, 'unita' | 'contTxt'>): number => contForm(p) || 1
-const umForm = (p: Pick<ProdTxt, 'unita' | 'contTxt' | 'contenutoUm'>): string => (contForm(p) > 0 ? p.contenutoUm : umDi(p))
+const umForm = (p: Pick<ProdTxt, 'unita' | 'contTxt' | 'contenutoUm'>): string => (contForm(p) > 0 ? simbolo(p.contenutoUm) : umDi(p))
 /** In pezzi un formato dev'essere un numero intero di pezzi. */
 const pezziForm = (p: Pick<ProdTxt, 'unita' | 'contTxt'>, t: string): number => Math.round(+t.trim().replace(',', '.') / fattoreForm(p) * 1e6) / 1e6
-const formaOk = (p: Pick<ProdTxt, 'unita' | 'contTxt'>, t: string): boolean => misuraOk(t) && (p.unita !== 'pz' || Number.isInteger(pezziForm(p, t)))
+const formaOk = (p: Pick<ProdTxt, 'unita' | 'contTxt'>, t: string): boolean => misuraOk(t) && (!aConteggio(p) || Number.isInteger(pezziForm(p, t)))
+/** Senza confezioni le unità che non le ammettono (a cassetta). */
+const senzaConf = (p: Pick<ProdTxt, 'unita'>): boolean => !unitaDi(p.unita).confezionabile
 interface FormEvento {
   tipo: string; titolo: string; anno: number; data: string; scadenza: string; stato: Iniziativa['stato']; modalita: Modalita
   modoPart: Iniziativa['modoPart']; gruppi: Gruppo[]; sedi: string[]; predefinita: string | null
@@ -132,7 +141,9 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
       stato: b?.stato ?? 'BOZZA', modalita: b?.modalita ?? 'SCELTA', modoPart: b?.modoPart ?? 'GRUPPI', gruppi: b?.gruppi ?? ['SD', 'SE'], sedi: b?.sedi ?? [],
       predefinita: b?.predefinita ?? null, fornitore: b?.fornitore ?? '', pagamento: b?.pagamento ?? '', note: b?.note ?? '',
       opzioni: b?.opzioni.length ? b.opzioni.map(o => ({ ...o })) : [{ id: 'O1', etichetta: '' }, { id: 'O2', etichetta: '' }],
-      prodotti: (b?.prodotti ?? []).map(p => ({ ...p, prezzoTxt: fmtImp(p.prezzo), maxTxt: p.max ? String(p.max) : '', contTxt: p.contenuto ? fmtQ(p.contenuto) : '', formTxt: (p.confezioni ?? []).map(c => ({ id: c.id, tipo: c.tipo, qTxt: fmtQ(p.unita === 'pz' && p.contenuto ? Math.round(c.q * p.contenuto * 1000) / 1000 : c.q) })) })),
+      // 26.12.05: nella copia il prezzo definitivo (la fattura di quell'evento) non si riporta
+      prodotti: (b?.prodotti ?? []).map(p => ({ ...p, prezzoTxt: fmtImp(p.prezzo), maxTxt: p.max ? String(p.max) : '', contTxt: p.contenuto ? fmtQ(p.contenuto) : '', formTxt: (p.confezioni ?? []).map(c => ({ id: c.id, tipo: c.tipo, qTxt: fmtQ(aConteggio(p) && p.contenuto ? Math.round(c.q * p.contenuto * 1000) / 1000 : c.q) })),
+        prezzoDefTxt: esistente && p.prezzoDef != null ? fmtImp(p.prezzoDef) : '' })),
       periodi: (b?.periodi ?? []).map(p => ({ id: p.id, nome: p.nome, dal: p.dal, al: p.al, postiTxt: p.posti ? String(p.posti) : '' })),
       articoli: (b?.articoli ?? []).map(a => ({ id: a.id, nome: a.nome, prezzoTxt: fmtImp(a.prezzo) })),
       quotaTxt: b?.quota ? fmtImp(b.quota) : '', scontiTxt: scontiInTxt(b?.sconti ?? {}),
@@ -148,10 +159,12 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
   const usatiArt = new Set([...(esistente?.carichi ?? []), ...(esistente?.richieste ?? [])].map(x => x.art))
   // 26.11.25: formati scelti a mano da qualcuno («prodotto|formato»): non si tolgono e non cambiano misura
   const usatiForm = new Set(scelte.flatMap(v => Object.entries(v.conf ?? {}).flatMap(([pid, m]) => Object.entries(m).filter(([, n]) => n > 0).map(([fid]) => `${pid}|${fid}`))))
+  // 26.12.05: prodotti con pesi già scritti: restano a misura
+  const pesati = new Set(scelte.flatMap(v => Object.keys(v.qr ?? {})))
   const [formAperti, setFormAperti] = useState<string | null>(null)
   const inUso = !!esistente && (scelte.length > 0 || esistente.carichi.length > 0 || esistente.richieste.length > 0)
   const opzOk = mod !== 'SCELTA' || (f.opzioni.length >= 2 && f.opzioni.every(o => o.etichetta.trim()))
-  const prodOk = mod !== 'ORDINE' || (f.prodotti.length >= 1 && f.prodotti.every(p => p.nome.trim() && parseEuro(p.prezzoTxt) !== null && (!p.maxTxt || /^\d+$/.test(p.maxTxt)) && (!p.contTxt || /^\d+([.,]\d+)?$/.test(p.contTxt)) && (p.unita === 'cas' || p.formTxt.every(x => formaOk(p, x.qTxt)))))
+  const prodOk = mod !== 'ORDINE' || (f.prodotti.length >= 1 && f.prodotti.every(p => p.nome.trim() && parseEuro(p.prezzoTxt) !== null && (!p.prezzoDefTxt.trim() || parseEuro(p.prezzoDefTxt) !== null) && (!p.maxTxt || /^\d+$/.test(p.maxTxt)) && (!p.contTxt || /^\d+([.,]\d+)?$/.test(p.contTxt)) && (senzaConf(p) || p.formTxt.every(x => formaOk(p, x.qTxt)))))
   const turOk = mod !== 'TURNI' || (f.periodi.length >= 1 && f.periodi.every(p => p.nome.trim() && p.dal && p.al && p.al >= p.dal && (!p.postiTxt || /^\d+$/.test(p.postiTxt))) && (parseEuro(f.quotaTxt) ?? 0) > 0)
   const magOk = mod !== 'MAGAZZINO' || (f.articoli.length >= 1 && f.articoli.every(a => a.nome.trim() && parseEuro(a.prezzoTxt || '0') !== null))
   const ok = !!f.titolo.trim() && !!f.data && opzOk && prodOk && turOk && magOk && scontiTxtOk(f.scontiTxt) && (f.modoPart === 'SINGOLI' || f.gruppi.length > 0) && !salvo
@@ -159,7 +172,10 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
   const nAgg = esistente ? aggiunti(db, { ...esistente, modoPart: 'GRUPPI', gruppi: f.gruppi, sedi: f.sedi }).length : 0
   const setOpz = (k: string, v: string) => setF({ ...f, opzioni: f.opzioni.map(o => o.id === k ? { ...o, etichetta: v } : o) })
   const setProd = (k: string, p: Partial<ProdTxt>) => setF({ ...f, prodotti: f.prodotti.map(x => x.id === k ? { ...x, ...p } : x) })
-  const prodVuoto = (): ProdTxt => ({ id: nuovoId('P'), tipologia: db.tipologie.find(t => t.attiva)?.id ?? '', nome: '', prezzo: 0, unita: 'pz', contenuto: null, contenutoUm: 'lt', max: null, confezioni: [], prezzoTxt: '', maxTxt: '', contTxt: '', formTxt: [] })
+  const prodVuoto = (): ProdTxt => ({ id: nuovoId('P'), tipologia: db.tipologie.find(t => t.attiva)?.id ?? '', nome: '', prezzo: 0, unita: 'pz', contenuto: null, contenutoUm: 'lt', max: null, confezioni: [], aMisura: false, prezzoDef: null, prezzoTxt: '', maxTxt: '', contTxt: '', formTxt: [], prezzoDefTxt: '' })
+  // 0032: le unità di Parametri (le disattivate restano solo dove sono già usate)
+  const unitaScelta = (cur: string) => db.unita.filter(u => u.attiva || u.id === cur)
+  const unitaMisura = (cur: string) => db.unita.filter(u => misurabile(u) && (u.attiva || u.id === cur))
   const setForm = (k: string, fid: string, x: Partial<ProdTxt['formTxt'][number]>) => setF({ ...f, prodotti: f.prodotti.map(p => p.id !== k ? p : { ...p, formTxt: p.formTxt.map(y => y.id === fid ? { ...y, ...x } : y) }) })
   const conModo = (g: FormEvento, m: Modalita): FormEvento => ({
     ...g, modalita: m,
@@ -182,14 +198,32 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
       quota: mod === 'TURNI' ? parseEuro(f.quotaTxt) ?? 0 : 0,
       config: {
         opzioni: mod === 'SCELTA' ? f.opzioni.map(o => ({ id: o.id, etichetta: o.etichetta.trim() })) : [],
-        prodotti: mod === 'ORDINE' ? f.prodotti.map(({ prezzoTxt, maxTxt, contTxt, formTxt, ...p }) => ({ ...p, nome: p.nome.trim(), prezzo: parseEuro(prezzoTxt) ?? 0, max: maxTxt ? +maxTxt : null, contenuto: contTxt ? +contTxt.replace(',', '.') : null,
-          confezioni: p.unita === 'cas' ? [] : formTxt.map(x => ({ id: x.id, tipo: x.tipo, q: pezziForm({ unita: p.unita, contTxt }, x.qTxt) })) })) : [],
+        prodotti: mod === 'ORDINE' ? f.prodotti.map(({ prezzoTxt, maxTxt, contTxt, formTxt, prezzoDefTxt, ...p }) => ({ ...p, nome: p.nome.trim(), prezzo: parseEuro(prezzoTxt) ?? 0, max: maxTxt ? +maxTxt : null, contenuto: contTxt ? +contTxt.replace(',', '.') : null,
+          confezioni: senzaConf(p) ? [] : formTxt.map(x => ({ id: x.id, tipo: x.tipo, q: pezziForm({ unita: p.unita, contTxt }, x.qTxt) })),
+          aMisura: misurabile(unitaDi(p.unita)) && p.aMisura, prezzoDef: prezzoDefTxt.trim() ? parseEuro(prezzoDefTxt) : null })) : [],
         periodi: mod === 'TURNI' ? f.periodi.map(({ postiTxt, ...p }) => ({ ...p, nome: p.nome.trim(), posti: postiTxt ? +postiTxt : null })) : [],
         articoli: mod === 'MAGAZZINO' ? f.articoli.map(({ prezzoTxt, ...a }) => ({ ...a, nome: a.nome.trim(), prezzo: parseEuro(prezzoTxt || '0') ?? 0 })) : [],
         sconti: ['ORDINE', 'TURNI', 'MAGAZZINO'].includes(mod) ? scontiDaTxt(f.scontiTxt, mod) : {},
       },
     }
     setSalvo(true)
+    // 26.12.05: cambiano i prezzi (o il prezzo definitivo): chi aveva solo la spunta «pagato» riceve prima il
+    // versato del dovuto di adesso, così dopo risulta quanto manca (o quanto è in più)
+    if (esistente && mod === 'ORDINE') {
+      const prezzi = (ps: Array<Pick<Prodotto, 'id' | 'prezzo' | 'prezzoDef'>>) => JSON.stringify(ps.map(p => [p.id, p.prezzo, p.prezzoDef]))
+      if (prezzi(esistente.prodotti) !== prezzi(body.config.prodotti)) {
+        const perFonte = new Map<string, Array<{ socio: string; dati: PatchScelta }>>()
+        for (const [sid, sc] of Object.entries(esistente.scelte)) {
+          const fp = fissaPagato(db, esistente, sid)
+          if (!Object.keys(fp).length) continue
+          const k = sc.fonte ?? 'manuale'; perFonte.set(k, [...(perFonte.get(k) ?? []), { socio: sid, dati: fp }])
+        }
+        if (perFonte.size) {
+          const ok = await esegui(async () => { for (const [fonte, voci] of perFonte) await cralApi.scelteInBlocco(esistente.id, voci, fonte as 'manuale'); return true })
+          if (!ok) { setSalvo(false); return }
+        }
+      }
+    }
     // copia: le scelte riportate valgono solo per le opzioni che l'evento nuovo ha ancora
     const opzFinali = new Set(body.config.opzioni.map(o => o.id))
     // 26.11.23.1: e le sedi di consegna solo se l'evento nuovo consegna per sede
@@ -274,29 +308,34 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
           </>}
           {mod === 'ORDINE' && <>
             <Scorrevole><table className="w-full text-sm">
-              <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500"><th className="py-1.5 pr-2 font-semibold">Tipologia</th><th className="py-1.5 px-2 font-semibold">Prodotto / formato</th><th className="py-1.5 px-2 font-semibold">Prezzo €</th><th className="py-1.5 px-2 font-semibold">Si vende</th><th className="py-1.5 px-2 font-semibold">Contenuto</th><th className="py-1.5 px-2 font-semibold">Confezioni</th><th className="py-1.5 px-2 font-semibold">Max a testa</th><th /></tr></thead>
+              <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500"><th className="py-1.5 pr-2 font-semibold">Tipologia</th><th className="py-1.5 px-2 font-semibold">Prodotto / formato</th><th className="py-1.5 px-2 font-semibold">Prezzo €</th><th className="py-1.5 px-2 font-semibold" title="Prezzo della fattura del fornitore: se c'è, vale questo (per tutti)">Definitivo €</th><th className="py-1.5 px-2 font-semibold">Si vende</th><th className="py-1.5 px-2 font-semibold">Contenuto</th><th className="py-1.5 px-2 font-semibold">Confezioni</th><th className="py-1.5 px-2 font-semibold">Max a testa</th><th /></tr></thead>
               <tbody>{f.prodotti.map(p => {
                 const errP = p.prezzoTxt !== '' && parseEuro(p.prezzoTxt) === null
-                const um = umForm(p), aperto = formAperti === p.id && p.unita !== 'cas'
+                const um = umForm(p), aperto = formAperti === p.id && !senzaConf(p)
+                const errD = p.prezzoDefTxt.trim() !== '' && parseEuro(p.prezzoDefTxt) === null
+                const uV = unitaDi(p.unita)
                 const usatoForm = p.formTxt.some(x => usatiForm.has(`${p.id}|${x.id}`))
                 const riass = p.formTxt.filter(x => formaOk(p, x.qTxt)).map(x => `${nomeConfezione(db, x.tipo)} ${x.qTxt.trim()} ${um}`).join(' · ')
                 const errF = p.formTxt.some(x => !formaOk(p, x.qTxt))
                 return (
                   <Fragment key={p.id}><tr>
-                    <td className="py-1 pr-2 w-44"><select className={inputCls + ' py-1.5'} value={p.tipologia} onChange={e => setProd(p.id, { tipologia: e.target.value })}>{db.tipologie.filter(t => t.attiva || t.id === p.tipologia).map(t => <option key={t.id} value={t.id}>{t.nome}</option>)}</select></td>
+                    <td className="py-1 pr-2 w-44"><select className={inputCls + ' py-1.5 min-w-[8.5rem]'} value={p.tipologia} onChange={e => setProd(p.id, { tipologia: e.target.value })}>{db.tipologie.filter(t => t.attiva || t.id === p.tipologia).map(t => <option key={t.id} value={t.id}>{t.nome}</option>)}</select></td>
                     <td className="py-1 px-2 min-w-[200px]"><input className={inputCls + ' py-1.5'} maxLength={120} value={p.nome} placeholder="Es. Latta da 5 lt" onChange={e => setProd(p.id, { nome: e.target.value })} /></td>
-                    <td className="py-1 px-2 w-28"><input inputMode="decimal" className={inputCls + ' py-1.5 text-right tabular-nums ' + (errP ? 'border-red-600' : '')} value={p.prezzoTxt} placeholder="0,00" onChange={e => setProd(p.id, { prezzoTxt: e.target.value })} /></td>
-                    <td className="py-1 px-2 w-28"><select className={inputCls + ' py-1.5'} value={p.unita} onChange={e => { const u = e.target.value as Prodotto['unita']; setProd(p.id, { unita: u, ...(u === 'cas' ? { formTxt: [] } : {}) }) }}><option value="pz">al pezzo</option><option value="cas" disabled={usatoForm} title={usatoForm ? 'Qualcuno ha scelto le confezioni a mano' : undefined}>a cassetta</option><option value="kg">al kg</option><option value="lt">al litro</option></select></td>
-                    <td className="py-1 px-2 w-36"><div className="flex gap-1"><input inputMode="decimal" className={inputW + ' py-1.5 text-right tabular-nums w-16'} value={p.contTxt} placeholder="—" title="Quanto contiene un pezzo, per sommare litri o kg (es. latta da 5 lt)" onChange={e => setProd(p.id, { contTxt: e.target.value })} /><select className={inputW + ' py-1.5 w-16 px-1'} value={p.contenutoUm} onChange={e => setProd(p.id, { contenutoUm: e.target.value as Prodotto['contenutoUm'] })}><option value="lt">lt</option><option value="kg">kg</option></select></div></td>
-                    <td className="py-1 px-2 w-44"><button type="button" disabled={p.unita === 'cas'} aria-expanded={aperto} title={p.unita === 'cas' ? 'A cassetta si contano le cassette: niente confezioni' : riass || 'Formati di confezione (es. sacco da 2 kg): PGS propone a ognuno il minimo di confezioni'}
+                    <td className="py-1 px-2 w-28"><input inputMode="decimal" className={inputCls + ' py-1.5 text-right tabular-nums min-w-[5.5rem] ' + (errP ? 'border-red-600' : '')} value={p.prezzoTxt} placeholder="0,00" onChange={e => setProd(p.id, { prezzoTxt: e.target.value })} /></td>
+                    <td className="py-1 px-2 w-28"><input inputMode="decimal" className={inputCls + ' py-1.5 text-right tabular-nums min-w-[5.5rem] ' + (errD ? 'border-red-600' : p.prezzoDefTxt.trim() ? 'border-emerald-700 text-emerald-200' : '')} value={p.prezzoDefTxt} placeholder="—" title="Prezzo definitivo (fattura del fornitore), nella stessa unità del prezzo: se c'è, gli importi si ricalcolano con questo" onChange={e => setProd(p.id, { prezzoDefTxt: e.target.value })} /></td>
+                    <td className="py-1 px-2 w-36"><select className={inputCls + ' py-1.5'} value={p.unita} onChange={e => { const u = unitaDi(e.target.value); setProd(p.id, { unita: u.id, ...(!u.confezionabile ? { formTxt: [] } : {}), ...(!misurabile(u) ? { aMisura: false } : {}) }) }}>
+                      {unitaScelta(p.unita).map(u => <option key={u.id} value={u.id} disabled={(usatoForm && !u.confezionabile) || (pesati.has(p.id) && !misurabile(u))} title={usatoForm && !u.confezionabile ? 'Qualcuno ha scelto le confezioni a mano' : undefined}>{u.id === 'pz' ? 'al pezzo' : misurabile(u) ? `al ${u.simbolo}` : `a ${u.nome.toLowerCase()}`}{u.attiva ? '' : ' (non attiva)'}</option>)}</select>
+                      {misurabile(uV) && <label className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400 whitespace-nowrap" title={pesati.has(p.id) ? 'Ci sono già dei pesi scritti: resta a misura' : 'Il peso (o la misura) vero si scrive dopo il taglio o la consegna, e l\'importo segue'}><input type="checkbox" className="accent-pink-500" disabled={pesati.has(p.id) && p.aMisura} checked={p.aMisura} onChange={e => setProd(p.id, { aMisura: e.target.checked })} />a misura (si pesa dopo)</label>}</td>
+                    <td className="py-1 px-2 w-36"><div className="flex gap-1"><input inputMode="decimal" className={inputW + ' py-1.5 text-right tabular-nums w-16'} value={p.contTxt} placeholder="—" title="Quanto contiene un pezzo, per sommare litri o kg (es. latta da 5 lt)" onChange={e => setProd(p.id, { contTxt: e.target.value })} /><select className={inputW + ' py-1.5 w-16 px-1'} value={p.contenutoUm} onChange={e => setProd(p.id, { contenutoUm: e.target.value })}>{unitaMisura(p.contenutoUm).map(u => <option key={u.id} value={u.id}>{u.simbolo}</option>)}{!db.unita.some(u => u.id === p.contenutoUm) && <option value={p.contenutoUm}>{p.contenutoUm}</option>}</select></div></td>
+                    <td className="py-1 px-2 w-44"><button type="button" disabled={senzaConf(p)} aria-expanded={aperto} title={senzaConf(p) ? `${uV.nome}: niente confezioni` : riass || 'Formati di confezione (es. sacco da 2 kg): PGS propone a ognuno il minimo di confezioni'}
                       className={`w-full max-w-[11rem] truncate text-left rounded-md border px-2.5 py-1.5 text-xs disabled:opacity-40 ${aperto ? 'border-pink-600 bg-pink-950/30 text-pink-100' : errF ? 'border-red-600 text-red-300' : riass ? 'border-slate-700 text-slate-200 hover:border-slate-500' : 'border-dashed border-slate-700 text-slate-500 hover:text-slate-300'}`}
-                      onClick={() => setFormAperti(aperto ? null : p.id)}>{p.unita === 'cas' ? '—' : riass || '+ Confezioni'}</button></td>
+                      onClick={() => setFormAperti(aperto ? null : p.id)}>{senzaConf(p) ? '—' : riass || '+ Confezioni'}</button></td>
                     <td className="py-1 px-2 w-24"><input inputMode="numeric" className={inputCls + ' py-1.5 text-right tabular-nums'} value={p.maxTxt} placeholder="—" onChange={e => setProd(p.id, { maxTxt: e.target.value.replace(/\D/g, '') })} /></td>
                     <td className="py-1 pl-1"><button title={ordinati.has(p.id) ? 'Già ordinato da qualcuno: non si toglie' : 'Togli prodotto'} disabled={ordinati.has(p.id) || f.prodotti.length <= 1} className="p-2 rounded-md text-slate-500 hover:text-red-400 disabled:opacity-30" onClick={() => setF({ ...f, prodotti: f.prodotti.filter(x => x.id !== p.id) })}><Ico d={D.trash} /></button></td>
                   </tr>
-                  {aperto && <tr><td colSpan={8} className="pb-3 pt-1">
+                  {aperto && <tr><td colSpan={9} className="pb-3 pt-1">
                     <div className="ml-2 rounded-lg border border-pink-900/70 bg-pink-950/10 p-3 flex flex-col gap-2">
-                      <p className={etichettaCls}>Confezioni di {p.nome.trim() || 'questo prodotto'} · quanto contiene ciascuna, in {um === 'kg' ? 'kg' : um === 'lt' ? 'litri' : 'pezzi'}</p>
+                      <p className={etichettaCls}>Confezioni di {p.nome.trim() || 'questo prodotto'} · quanto contiene ciascuna, in {um}</p>
                       {p.formTxt.map(x => {
                         const usato = usatiForm.has(`${p.id}|${x.id}`)
                         return (
@@ -314,14 +353,14 @@ function IniziativaModal({ id, onClose, onCreata, copia }: { id: string | null; 
                       })}
                       <div className="flex flex-wrap items-center gap-3">
                         <button className={btnPiccoloSec} disabled={p.formTxt.length >= 10 || !db.confezioni.some(c => c.attiva)} onClick={() => setProd(p.id, { formTxt: [...p.formTxt, { id: nuovoId('F'), tipo: db.confezioni.find(c => c.attiva)?.id ?? '', qTxt: '' }] })}><Ico d={D.plus} cls="w-3.5 h-3.5" />Aggiungi formato</button>
-                        <span className="text-xs text-slate-500">Il prezzo resta quello del prodotto ({fmtEuro(parseEuro(p.prezzoTxt) ?? 0)}{p.unita === 'pz' ? ' al pezzo' : `/${umDi(p)}`}). Senza formati il prodotto si vende come prima. I tipi (sacco, pacco…) si personalizzano in Parametri.</span>
+                        <span className="text-xs text-slate-500">Il prezzo resta quello del prodotto ({fmtEuro(parseEuro(p.prezzoTxt) ?? 0)}{p.unita === 'pz' ? ' al pezzo' : perUnita(p)}). Senza formati il prodotto si vende come prima. I tipi (sacco, pacco…) si personalizzano in Parametri.</span>
                       </div>
                     </div></td></tr>}
                   </Fragment>)
               })}</tbody>
             </table></Scorrevole>
             <button className={btnPiccoloSec + ' self-start'} onClick={() => setF({ ...f, prodotti: [...f.prodotti, prodVuoto()] })}><Ico d={D.plus} cls="w-3.5 h-3.5" />Aggiungi prodotto</button>
-            <p className="text-xs text-slate-500">Ogni riga è un prodotto con il suo prezzo: per l'olio, una riga per ogni varietà e formato. «Al kg» e «al litro» accettano quantità decimali (1,5 kg); «a cassetta» conta le cassette. Con le <b className="text-slate-400">confezioni</b> (es. sacchi da 1 e da 2 kg) PGS propone a ognuno il minimo di confezioni, che si corregge a mano sulla persona. Il contenuto serve a sommare litri o kg nell'ordine al fornitore. Prezzo 0,00 = omaggio. Le tipologie si personalizzano in Parametri.</p>
+            <p className="text-xs text-slate-500">Ogni riga è un prodotto con il suo prezzo: per l'olio, una riga per ogni varietà e formato. L'unità di vendita (al kg, all'etto, al litro, al pezzo, a cassetta…) decide se le quantità hanno i decimali; le unità si personalizzano in Parametri. Le quantità si possono scrivere anche in un'altra unità della stessa grandezza (500 g su un prodotto al kg). <b className="text-slate-400">A misura</b>: il peso vero si scrive dopo il taglio (anche come somma dei pezzi, 1,047+0,488) e l'importo segue; il <b className="text-slate-400">prezzo definitivo</b> della fattura, se c'è, vale per tutti. Con le <b className="text-slate-400">confezioni</b> (es. sacchi da 1 e da 2 kg) PGS propone a ognuno il minimo di confezioni, che si corregge a mano sulla persona. Il contenuto serve a sommare litri o kg nell'ordine al fornitore. Prezzo 0,00 = omaggio. Le tipologie si personalizzano in Parametri.</p>
             <div className="grid sm:grid-cols-2 gap-4"><Campo label="Fornitore"><input className={inputCls} maxLength={160} value={f.fornitore} placeholder="A chi va l'ordine complessivo" onChange={e => setF({ ...f, fornitore: e.target.value })} /></Campo>
               <Campo label="Come si paga"><input className={inputCls} maxLength={300} value={f.pagamento} placeholder="Es. contanti al ritiro, oppure bonifico al CRAL entro la scadenza" onChange={e => setF({ ...f, pagamento: e.target.value })} /></Campo></div>
           </>}
@@ -391,11 +430,11 @@ function TabellaOrdini({ ini }: { ini: Iniziativa }) {
     <Scorrevole><table className="w-full text-sm">
       <thead className="text-[11px] uppercase tracking-wider text-slate-500 bg-slate-900/60">
         <tr><th rowSpan={2} className="px-5 py-2 font-semibold text-left align-bottom">Sede di consegna</th><th rowSpan={2} className={thCls + ' text-right align-bottom'}>Ordini</th>{gruppiProdotti(ini).map(g => <th key={g.tip} colSpan={nCol(g)} className="px-3 pt-2 pb-1 font-semibold text-center text-pink-300/90 border-b border-slate-800">{tipNome(db, g.tip)}</th>)}<th rowSpan={2} className="px-5 py-2 font-semibold text-right align-bottom">Importo</th></tr>
-        <tr>{cols.map(c => <th key={`${c.p.id}|${c.f?.id ?? (c.resto ? 'R' : '')}`} className="px-3 pb-2 pt-1 font-semibold text-right normal-case tracking-normal whitespace-nowrap">{c.p.nome}{sottoColonna(db, c) && <div className={`font-normal ${c.resto ? 'text-amber-400/90' : c.f ? 'text-pink-200/80' : 'text-slate-400'}`}>{sottoColonna(db, c)}</div>}</th>)}</tr></thead>
+        <tr>{cols.map(c => <th key={chiaveColonna(c)} className="px-3 pb-2 pt-1 font-semibold text-right normal-case tracking-normal whitespace-nowrap">{c.p.nome}{sottoColonna(db, c) && <div className={`font-normal ${c.resto ? 'text-amber-400/90' : c.reale ? 'text-emerald-300/90' : c.f ? 'text-pink-200/80' : 'text-slate-400'}`}>{sottoColonna(db, c)}</div>}</th>)}</tr></thead>
       <tbody className="divide-y divide-slate-800/70 tabular-nums">
         {righe.map(([k, r]) => <tr key={k}><td className="px-5 py-2 text-slate-200 whitespace-nowrap">{k === '__NOSEDE' ? <span className="text-amber-400">Sede non indicata</span> : sedeNome(db, k)}</td><td className="px-3 py-2 text-right text-slate-400">{r.n}</td>
-          {cols.map(c => <td key={`${c.p.id}|${c.f?.id ?? (c.resto ? 'R' : '')}`} className={`px-3 py-2 text-right whitespace-nowrap ${tono(r.ids, c)}`}>{cella(r.ids, c)}</td>)}<td className="px-5 py-2 text-right text-white font-medium whitespace-nowrap">{fmtEuro(r.eur)}</td></tr>)}
-        <tr className="bg-slate-800/40 font-semibold"><td className="px-5 py-2 text-white">Totale complessivo</td><td className="px-3 py-2 text-right text-white">{tn}</td>{cols.map(c => <td key={`${c.p.id}|${c.f?.id ?? (c.resto ? 'R' : '')}`} className={`px-3 py-2 text-right whitespace-nowrap ${c.resto ? 'text-amber-300' : 'text-white'}`}>{cella(tutti, c)}</td>)}<td className="px-5 py-2 text-right text-white whitespace-nowrap">{fmtEuro(te)}</td></tr>
+          {cols.map(c => <td key={chiaveColonna(c)} className={`px-3 py-2 text-right whitespace-nowrap ${tono(r.ids, c)}`}>{cella(r.ids, c)}</td>)}<td className="px-5 py-2 text-right text-white font-medium whitespace-nowrap">{fmtEuro(r.eur)}</td></tr>)}
+        <tr className="bg-slate-800/40 font-semibold"><td className="px-5 py-2 text-white">Totale complessivo</td><td className="px-3 py-2 text-right text-white">{tn}</td>{cols.map(c => <td key={chiaveColonna(c)} className={`px-3 py-2 text-right whitespace-nowrap ${c.resto ? 'text-amber-300' : 'text-white'}`}>{cella(tutti, c)}</td>)}<td className="px-5 py-2 text-right text-white whitespace-nowrap">{fmtEuro(te)}</td></tr>
       </tbody>
     </table></Scorrevole>
   )
@@ -543,12 +582,89 @@ function ConfezioniModal({ ini, sid, pid, attivo, onClose, onPatch }: { ini: Ini
         </div>
         <div className="flex flex-wrap justify-between gap-2 text-sm tabular-nums">
           <span className="text-slate-400">Ordinati {fmtQ(misura(p, q))} {um}{um !== umDi(p) ? ` (${fmtQ(q)} ${umDi(p)})` : ''} · in confezioni {fmtQ(misura(p, inConf))} {um}</span>
-          <span className="text-white font-medium">{fmtEuro(Math.round(q * p.prezzo))}</span>
+          <span className="text-white font-medium">{fmtEuro(Math.round(q * prezzoDi(p)))}</span>
         </div>
         {cp.resto > 0 && <p className="text-xs"><span className="rounded-full px-2 py-0.5 bg-amber-950/70 text-amber-300">non confezionabile · {fmtQ(misura(p, cp.resto))} {um}</span> <span className="text-slate-500">non entra in nessun formato: resta da consegnare a parte, o si sceglie a mano.</span></p>}
         {!attivo && <p className="text-xs text-amber-400">Lo stato dell'evento non permette di cambiare gli ordini.</p>}
       </div>
     </Modale>
+  )
+}
+
+// ── Peso reale e importo a mano (26.12.05) ───────────────────
+/**
+ * Conguaglio di una riga a misura (o di un prezzo che non torna): la quantità vera dopo il taglio,
+ * anche come somma dei pezzi e in un'altra unità della stessa grandezza, e/o l'importo a mano della
+ * fattura. Si vede subito previsto, definitivo e differenza.
+ */
+function ConguaglioModal({ ini, sid, pid, attivo, onClose, onPatch }: { ini: Iniziativa; sid: string; pid: string; attivo: boolean; onClose: () => void; onPatch: (p: PatchScelta) => void }) {
+  const { db } = useCral()
+  const s = db.perId.get(sid), p = ini.prodotti.find(x => x.id === pid)
+  const sc = ini.scelte[sid]
+  const r0 = p ? qtaReale(ini, sid, p) : undefined, m0 = importoMano(ini, sid, pid)
+  const [peso, setPeso] = useState(r0 !== undefined ? fmtQ(r0) : '')
+  const [mano, setMano] = useState(m0 !== undefined ? fmtImp(m0) : '')
+  if (!s || !p) return null
+  const q = qta(ini, sid, pid)
+  const lp = p.aMisura ? leggiMisura(peso, p) : { n: 0 }
+  const errPeso = 'errore' in lp ? lp.errore : ''
+  const reale = 'n' in lp && peso.trim() && lp.n > 0 ? lp.n : undefined
+  const imMano = mano.trim() ? parseEuro(mano) : undefined
+  const errMano = imMano === null ? 'importo non valido' : ''
+  const calc = Math.round((reale ?? q) * prezzoDi(p))
+  const def = imMano ?? calc
+  const prev = previstoRiga(ini, sid, p)
+  const cp = confezioniDi(ini, sid, p)
+  function salva() {
+    if (errPeso || errMano) return
+    const { [pid]: _a, ...qr } = sc?.qr ?? {}
+    const { [pid]: _b, ...ir } = sc?.ir ?? {}
+    onPatch({
+      ...fissaPagato(db, ini, sid),
+      qr: reale !== undefined ? { ...qr, [pid]: reale } : Object.keys(qr).length ? qr : null,
+      ir: imMano != null ? { ...ir, [pid]: imMano } : Object.keys(ir).length ? ir : null,
+    })
+    onClose()
+  }
+  return (
+    <Modale titolo={`${p.aMisura ? 'Peso reale' : 'Importo definitivo'} · ${p.nome}`} sotto={nominativo(s)} onClose={onClose}
+      piedi={<><button className={btnSecondario} onClick={onClose}>Annulla</button><button className={btnPrimario} disabled={!attivo || !!errPeso || !!errMano} onClick={salva}>Salva</button></>}>
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3 text-sm tabular-nums">
+          <div className="rounded-lg border border-slate-800 px-3 py-2"><p className={etichettaCls}>Ordinato</p><p className="text-white">{fmtMisura(q, p.unita, true)}</p>{cp && <p className="text-[11px] text-slate-500">{breveConfezioni(p, cp)}</p>}</div>
+          <div className="rounded-lg border border-slate-800 px-3 py-2"><p className={etichettaCls}>Prezzo</p><p className="text-white">{fmtEuro(prezzoDi(p))}{perUnita(p)}</p>{p.prezzoDef != null && p.prezzoDef !== p.prezzo && <p className="text-[11px] text-slate-500">definitivo · previsto {fmtEuro(p.prezzo)}{perUnita(p)}</p>}</div>
+        </div>
+        {p.aMisura && <Campo label={`Quantità reale (${simbolo(p.unita)})`} hint="Dopo il taglio o la pesatura. Più pezzi: 1,047+0,488. Anche in un'altra unità: 1047 g. Vuoto = vale l'ordinato.">
+          <input autoFocus inputMode="decimal" className={inputCls + ' tabular-nums ' + (errPeso ? 'border-red-600' : '')} value={peso} placeholder={fmtQ(q)} onChange={e => setPeso(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') salva() }} />
+          {errPeso && <span className="text-xs text-red-300">{errPeso}</span>}
+          {reale !== undefined && peso.includes('+') && <span className="text-xs text-slate-400">= {fmtMisura(reale, p.unita, true)}</span>}</Campo>}
+        <Campo label="Importo a mano € (facoltativo)" hint="Quando la fattura per questo collo non torna con quantità × prezzo: vince sul calcolo. Vuoto = si calcola.">
+          <input inputMode="decimal" className={inputCls + ' tabular-nums ' + (errMano ? 'border-red-600' : '')} value={mano} placeholder={fmtImp(calc)} onChange={e => setMano(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') salva() }} /></Campo>
+        <div className="flex flex-wrap justify-between gap-2 text-sm tabular-nums border-t border-slate-800 pt-3">
+          <span className="text-slate-400">Previsto {fmtEuro(prev)}</span>
+          <span className="text-white font-medium">Definitivo {fmtEuro(def)} <span className={def - prev > 0 ? 'text-amber-300' : def - prev < 0 ? 'text-sky-300' : 'text-slate-500'}>({def - prev >= 0 ? '+' : '−'}{fmtEuro(Math.abs(def - prev))})</span></span>
+        </div>
+        <p className="text-xs text-slate-500">L'importo della riga entra nel totale della persona (con lo sconto, se c'è). Chi aveva già pagato vedrà quanto manca o quanto è in più.</p>
+        {!attivo && <p className="text-xs text-amber-400">Lo stato dell'evento non permette di cambiare pesi e importi.</p>}
+      </div>
+    </Modale>
+  )
+}
+
+/** La quantità ordinata: si scrive anche con l'unità (500 g su un prodotto al kg) e si salva uscendo dal campo o con Invio. */
+function CampoQta({ p, valore, disabled, onSalva, etichetta }: { p: Prodotto; valore: number; disabled: boolean; onSalva: (n: number) => void; etichetta: string }) {
+  return (
+    <input inputMode="decimal" disabled={disabled} aria-label={etichetta} title={`In ${simbolo(p.unita)}${misurabile(unitaDi(p.unita)) ? ' (anche con l\'unità: 500 g, 1,5 kg)' : ''}${p.max ? ` · massimo ${p.max}` : ''}`}
+      className={inputW + ' py-1 w-16 text-center tabular-nums ' + (valore ? 'border-pink-700 text-white' : 'text-slate-500')} defaultValue={fmtQ(valore)} key={`${etichetta}-${valore}`}
+      onFocus={e => e.target.select()}
+      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+      onBlur={e => {
+        const l = leggiMisura(e.target.value, p)
+        if ('errore' in l) { avviso(`${p.nome}: ${l.errore}`, 'error'); e.target.value = fmtQ(valore); return }
+        let n = l.n
+        if (p.max && n > p.max) { n = p.max; avviso(`Massimo ${p.max} per persona per «${p.nome}»`, 'warning') }
+        if (n !== valore) onSalva(n); else e.target.value = fmtQ(valore)
+      }} />
   )
 }
 
@@ -573,6 +689,8 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
   const [copia, setCopia] = useState<CopiaPronta | null>(null)
   const [luogoBlocco, setLuogoBlocco] = useState(false)
   const [confAperta, setConfAperta] = useState<{ sid: string; pid: string } | null>(null)
+  const [pesoAperto, setPesoAperto] = useState<{ sid: string; pid: string } | null>(null)
+  const [impPesi, setImpPesi] = useState(false)
   if (!ini) return null
   const mod = ini.modalita
   const singoli = ini.modoPart === 'SINGOLI'
@@ -586,7 +704,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
     ...(conLuogo(mod) ? { consegna: ['Sede di consegna, poi nominativo', posConsegna] as [string, (s: Persona) => number] } : {}), tip: ['Tipologia, poi nominativo', s => GRUPPI.indexOf(s.tipo)],
     tessera: ['Tessera', s => s.tessera || '~'], id: ['ID', s => s.id],
     ...(mod === 'SCELTA' ? { scelta: ['Scelta, poi nominativo', (s: Persona) => { const k = ini.opzioni.findIndex(o => o.id === ini.scelte[s.id]?.opz); return k < 0 ? 99 : k }] as [string, (s: Persona) => number] } : {}),
-    ...(mod === 'ORDINE' ? { totale: ['Totale €', (s: Persona) => nettoSocio(db, ini, s.id)] as [string, (s: Persona) => number], pagato: ['Pagato, poi nominativo', (s: Persona) => ini.scelte[s.id]?.pagato ? 0 : 1] as [string, (s: Persona) => number] } : {}),
+    ...(mod === 'ORDINE' ? { totale: ['Totale €', (s: Persona) => nettoSocio(db, ini, s.id)] as [string, (s: Persona) => number], saldo: ['Da incassare, poi nominativo', (s: Persona) => -saldoOrdine(db, ini, s.id).saldo] as [string, (s: Persona) => number] } : {}),
     consegnato: ['Consegnato, poi nominativo', s => ini.scelte[s.id]?.consegnato ? 0 : 1],
   }
   const chiave = (CHIAVI_ORD[ord.k] ?? CHIAVI_ORD['nom']!)[1]
@@ -601,7 +719,9 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
     if (solo === 'daconsegnare') return !ini.scelte[s.id]?.consegnato && (mod !== 'ORDINE' || haOrdinato(ini, s.id))
     if (solo === 'ordinato') return haOrdinato(ini, s.id)
     if (solo === 'nonordinato') return !haOrdinato(ini, s.id)
-    if (solo === 'dapagare') return haOrdinato(ini, s.id) && !ini.scelte[s.id]?.pagato
+    if (solo === 'dapagare') return saldoOrdine(db, ini, s.id).saldo > 0
+    if (solo === 'inpiu') return saldoOrdine(db, ini, s.id).saldo < 0
+    if (solo === 'dapesare') return aStima(ini, s.id)
     return ini.scelte[s.id]?.opz === solo
   }
   const lista = dest.filter(s => (!q || norm(`${nominativo(s)} ${s.tessera} ${s.id}`).includes(q)) && (!sede || sedeConsegna(ini, s) === sede) && (!tipF || gruppoDi(db, s) === tipF) && filtroSolo(s)).sort(confronta)
@@ -614,11 +734,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
   const archivia = (v: boolean) => { void esegui(() => cralApi.archivia(id, v), v ? 'Evento archiviato' : 'Evento ripristinato').then(r => { if (r && v) onBack() }) }
   // la fonte («modulo», «predef.») resta finché non si cambia a mano la scelta o le quantità
   const aggiorna = (sid: string, patch: PatchScelta) => scelta(ini.id, sid, patch, 'opz' in patch || 'q' in patch ? 'manuale' : (ini.scelte[sid]?.fonte ?? 'manuale'))
-  const setQta = (s: Persona, p: Prodotto, v: string) => {
-    let n = Math.max(0, conDecimali(p) ? Math.round((parseFloat(v.replace(',', '.')) || 0) * 100) / 100 : (parseInt(v, 10) || 0))
-    if (p.max && n > p.max) { n = p.max; avviso(`Massimo ${p.max} per persona per «${p.nome}»`, 'warning') }
-    aggiorna(s.id, { q: { ...(ini.scelte[s.id]?.q ?? {}), [p.id]: n } })
-  }
+  const setQta = (s: Persona, p: Prodotto, n: number) => aggiorna(s.id, { q: { ...(ini.scelte[s.id]?.q ?? {}), [p.id]: n } })
   const togliPart = (sid: string) => { void esegui(() => cralApi.partecipanti(id, [], [sid]), 'Tolto dall\'evento', 'info') }
   const conti = mod === 'ORDINE' ? contiOrdine(db, ini) : null
   const nomeCella: NomeCella = (s, o = {}) => <td className={`${o.rientro ? 'pl-10' : 'pl-5'} pr-3 py-2 whitespace-nowrap`}><span className="inline-flex items-center gap-1.5">{o.rientro && <span className="text-slate-600 -ml-4 mr-0.5">↳</span>}<span className="text-slate-100">{nominativo(s)}</span>{s.tipo !== 'SD' && <Origine s={s} />}{agg.has(s.id) && <Pill tratteggio title="Aggiunto a mano: non rientra nei gruppi o nelle sedi dell'evento">aggiunto</Pill>}{(singoli || agg.has(s.id)) && perm.raccolta && <button title="Togli dall'evento" className="text-slate-500 hover:text-red-400" onClick={() => togliPart(s.id)}><Ico d={D.x} cls="w-3.5 h-3.5" /></button>}</span>{s.tipo === 'FAM' && !o.sotto && <div><DiChi db={db} s={s} /></div>}{o.sotto}</td>
@@ -632,6 +748,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
           {!singoli && perm.raccolta && <button className={btnSecondario} onClick={() => setAddPar(true)} title="Fa entrare chi è fuori dai gruppi dell'evento, es. un esterno a cui fare un omaggio: resta della sua tipologia"><Ico d={D.plus} />Aggiungi persona</button>}
           {singoli && perm.raccolta && <><button className={btnSecondario} onClick={() => setImpPar(true)}><Ico d={D.upload} />Importa partecipanti</button><button className={btnSecondario} onClick={() => setAddPar(true)}><Ico d={D.plus} />Nuovo partecipante</button></>}
           {(mod === 'SCELTA' || mod === 'ORDINE' || mod === 'TURNI') && perm.raccolta && <button className={btnSecondario} onClick={() => setModulo(true)}><Ico d={D.upload} />{mod === 'ORDINE' ? 'Importa ordini' : mod === 'TURNI' ? 'Importa iscrizioni' : 'Importa risposte modulo'}</button>}
+          {mod === 'ORDINE' && perm.gestione && Object.values(ini.scelte).some(x => Object.values(x.q ?? {}).some(n => n > 0)) && <button className={btnSecondario} onClick={() => setImpPesi(true)} title="Pesi dopo il taglio, importi della fattura e versati, da file (tracciato T8): per chi ha ordinato"><Ico d={D.upload} />Importa pesi e importi</button>}
           <button className={btnSecondario} onClick={() => setEsporta(true)} title="Lista WhatsApp, rubrica, esigenze alimentari: scegli colonne e formato"><Ico d={D.download} />Esporta elenco</button>
           {!ini.archiviata && <button className={btnSecondario} onClick={() => setEdit(true)}>Modifica</button>}
           <button className={btnSecondario} onClick={() => setCopiaDa(true)} title="Un evento nuovo da questo: scegli tipo, impostazioni, lista dei partecipanti e scelte da riportare"><Ico d={D.plus} />Copia</button>
@@ -650,9 +767,16 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
       {mod === 'TURNI' ? <TurniCorpo ini={ini} perm={perm} nomeCella={nomeCella} />
         : mod === 'MAGAZZINO' ? <MagazzinoCorpo ini={ini} perm={perm} />
           : <>
-            {conti && <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-              {([['Ordini', String(conti.ord.length), 'text-white'], ['Totale', fmtEuro(conti.totale), 'text-white'], ['Sconti', fmtEuro(conti.sconti), conti.sconti ? 'text-pink-300' : 'text-slate-500'], ['Incassato', fmtEuro(conti.incassato), 'text-emerald-300'], ['Da incassare', fmtEuro(conti.totale - conti.incassato), conti.totale > conti.incassato ? 'text-amber-400' : 'text-white']] as Array<[string, string, string]>).map(([l, n, c]) => (
-                <div key={l} className={`${cardCls} px-4 py-3`}><p className={etichettaCls}>{l}</p><p className={`text-xl font-semibold tabular-nums mt-1 ${c}`}>{n}</p></div>))}
+            {conti && <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+              {([
+                ['Ordini', String(conti.ord.length), 'text-white', conti.daPesare ? `${conti.daPesare} ${conti.daPesare === 1 ? 'riga' : 'righe'} da pesare` : ''],
+                [conConguaglio(ini) ? 'Totale definitivo' : 'Totale', fmtEuro(conti.totale), 'text-white', conti.previsto !== conti.totale ? `previsto ${fmtEuro(conti.previsto)} · ${conti.totale > conti.previsto ? '+' : '−'}${fmtEuro(Math.abs(conti.totale - conti.previsto))}` : ''],
+                ['Sconti', fmtEuro(conti.sconti), conti.sconti ? 'text-pink-300' : 'text-slate-500', ''],
+                ['Versato', fmtEuro(conti.versato), 'text-emerald-300', conti.reso ? `restituiti ${fmtEuro(conti.reso)}` : ''],
+                ['Da incassare', fmtEuro(conti.daIncassare), conti.daIncassare ? 'text-amber-400' : 'text-white', ''],
+                ['In più da restituire', fmtEuro(conti.inPiu), conti.inPiu ? 'text-sky-300' : 'text-slate-500', ''],
+              ] as Array<[string, string, string, string]>).map(([l, n, c, sotto]) => (
+                <div key={l} className={`${cardCls} px-4 py-3`}><p className={etichettaCls}>{l}</p><p className={`text-xl font-semibold tabular-nums mt-1 ${c}`}>{n}</p>{sotto && <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">{sotto}</p>}</div>))}
             </div>}
 
             <div className={`${cardCls} overflow-hidden`}>
@@ -670,7 +794,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                 <select className={inputCls + ' sm:w-56'} value={solo} onChange={e => setSolo(e.target.value)}>
                   <option value="">Tutti i destinatari</option>
                   {mod === 'SCELTA' && <option value="mancanti">Senza scelta ({mancanti})</option>}
-                  {conti && <><option value="ordinato">Hanno ordinato ({conti.ord.length})</option><option value="nonordinato">Non hanno ordinato</option><option value="dapagare">Da pagare</option></>}
+                  {conti && <><option value="ordinato">Hanno ordinato ({conti.ord.length})</option><option value="nonordinato">Non hanno ordinato</option><option value="dapagare">Saldo aperto (manca qualcosa)</option><option value="inpiu">Versato in più</option>{ini.prodotti.some(p => p.aMisura) && <option value="dapesare">Da pesare</option>}</>}
                   <option value="daconsegnare">Da consegnare</option>
                   {mod === 'SCELTA' && ini.opzioni.map(o => <option key={o.id} value={o.id}>{o.etichetta}</option>)}</select>
                 <select className={inputCls + ' sm:w-44'} value={tipF} onChange={e => setTipF(e.target.value)}><option value="">Tutte le tipologie</option>{GRUPPI_EVENTO.map(g => <option key={g} value={g}>{NOMI_GRUPPO[g]}</option>)}</select>
@@ -685,8 +809,8 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                   <tr>
                     <Th k="nom" cls="px-5 py-2.5 font-semibold">Persona</Th><Th k="tessera">Tessera</Th><Th k="sede">Sede di lavoro</Th><Th k="consegna">Sede di consegna</Th>
                     {mod === 'SCELTA' && <Th k="scelta">Scelta</Th>}
-                    {mod === 'ORDINE' && ini.prodotti.map(p => <th key={p.id} className="px-2 py-2 font-semibold text-center normal-case tracking-normal" title={`${prodLabel(db, p)} · ${fmtEuro(p.prezzo)}${perUnita(p)}${p.max ? ` · max ${p.max}` : ''}`}>{p.nome}<div className="font-normal text-slate-600 tabular-nums">{fmtEuro(p.prezzo)}{perUnita(p)}</div></th>)}
-                    {mod === 'ORDINE' && <><Th k="totale" cls={thCls + ' text-right'}>Totale</Th><Th k="pagato" cls={thCls + ' text-center'}>Pagato</Th><th className={thCls}>Note</th></>}
+                    {mod === 'ORDINE' && ini.prodotti.map(p => <th key={p.id} className="px-2 py-2 font-semibold text-center normal-case tracking-normal" title={`${prodLabel(db, p)} · ${fmtEuro(prezzoDi(p))}${perUnita(p)}${p.prezzoDef != null ? ` (definitivo; previsto ${fmtEuro(p.prezzo)})` : ''}${p.aMisura ? ' · a misura' : ''}${p.max ? ` · max ${p.max}` : ''}`}>{p.nome}<div className={`font-normal tabular-nums ${p.prezzoDef != null ? 'text-emerald-400/80' : 'text-slate-600'}`}>{fmtEuro(prezzoDi(p))}{perUnita(p)}{p.aMisura && <span className="ml-1 text-pink-300/80">· a misura</span>}</div></th>)}
+                    {mod === 'ORDINE' && <><Th k="totale" cls={thCls + ' text-right'}>Totale</Th><Th k="saldo" cls={thCls + ' text-right'}>Versato</Th><th className={thCls}>Note</th></>}
                     <Th k="consegnato" cls="px-5 py-2.5 font-semibold text-center">Consegnato</Th></tr></thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {lista.map(s => {
@@ -706,7 +830,12 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                         {mod === 'ORDINE' && ini.prodotti.map(p => {
                           const cp = confezioniDi(ini, s.id, p)
                           const breve = cp ? breveConfezioni(p, cp) : ''
-                          return <td key={p.id} className="px-2 py-1.5 text-center align-top"><input type="number" min="0" step={conDecimali(p) ? '0.5' : '1'} max={p.max ?? undefined} disabled={!perm.raccolta} className={inputW + ' py-1 w-16 text-center tabular-nums ' + (qta(ini, s.id, p.id) ? 'border-pink-700 text-white' : 'text-slate-500')} value={qta(ini, s.id, p.id)} onChange={e => setQta(s, p, e.target.value)} aria-label={`${prodLabel(db, p)} per ${nominativo(s)}`} />
+                          const qr = qtaReale(ini, s.id, p), im = importoMano(ini, s.id, p.id), q0 = qta(ini, s.id, p.id)
+                          return <td key={p.id} className="px-2 py-1.5 text-center align-top"><CampoQta p={p} valore={q0} disabled={!perm.raccolta} onSalva={n => setQta(s, p, n)} etichetta={`${prodLabel(db, p)} per ${nominativo(s)}`} />
+                            {q0 > 0 && (p.aMisura || im !== undefined) && <div className="mt-1">{daPesare(ini, s.id, p)
+                              ? <button type="button" disabled={!perm.gestione} onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title="Peso vero ancora da scrivere: l'importo è a stima" className="rounded-full border border-dashed border-amber-700 px-2 py-0.5 text-[11px] whitespace-nowrap text-amber-300 hover:bg-amber-950/60 disabled:opacity-60">da pesare</button>
+                              : <button type="button" onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title={`Importo della riga ${fmtEuro(importoRiga(ini, s.id, p))} (previsto ${fmtEuro(previstoRiga(ini, s.id, p))}). Clic per cambiare`} className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/60">{im !== undefined ? `€ ${fmtImp(im)} a mano` : `reale ${fmtQuantita(p, qr ?? q0)}`}</button>}</div>}
+                            {q0 > 0 && !p.aMisura && im === undefined && perm.gestione && <div><button type="button" onClick={() => setPesoAperto({ sid: s.id, pid: p.id })} title="Importo definitivo a mano (fattura che non torna con il prezzo)" className="mt-0.5 text-[10px] text-slate-600 hover:text-slate-300">€ a mano…</button></div>}
                             {cp && <div className="flex flex-col items-center gap-0.5 mt-1">
                               {breve && <button type="button" onClick={() => setConfAperta({ sid: s.id, pid: p.id })} title={`${cp.mano ? 'Scelte a mano' : 'Automatico'}: ${testoConfezioni(db, p, { ...cp, resto: 0 })}. Clic per cambiare`}
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap ${cp.mano ? 'bg-pink-950/70 text-pink-200 hover:bg-pink-900/60' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`}>{breve}{cp.mano && <Ico d={D.edit} cls="w-3 h-3" />}</button>}
@@ -714,9 +843,12 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                                 className="rounded-full px-2 py-0.5 text-[11px] whitespace-nowrap bg-amber-950/70 text-amber-300 hover:bg-amber-900/60">non confez. · {fmtQ(misura(p, cp.resto))} {umFormato(p)}</button>}
                             </div>}</td>
                         })}
-                        {mod === 'ORDINE' && <><td className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap">{ordinato ? <>{nettoSocio(db, ini, s.id) !== totaleSocio(ini, s.id) && <div className="text-[11px] text-slate-500 line-through">{fmtEuro(totaleSocio(ini, s.id))}</div>}<span className="text-white">{fmtEuro(nettoSocio(db, ini, s.id))}</span>
+                        {mod === 'ORDINE' && <><td className="px-3 py-1.5 text-right tabular-nums whitespace-nowrap align-top">{ordinato ? <>{nettoSocio(db, ini, s.id) !== totaleSocio(ini, s.id) && <div className="text-[11px] text-slate-500 line-through">{fmtEuro(totaleSocio(ini, s.id))}</div>}<span className="text-white">{fmtEuro(nettoSocio(db, ini, s.id))}</span>
+                          {aStima(ini, s.id) ? <div><span className="rounded-full border border-dashed border-amber-700 px-1.5 text-[10px] text-amber-300" title="Qualche riga a misura non è ancora pesata: l'importo può cambiare">stima</span></div>
+                            : previstoNetto(db, ini, s.id) !== nettoSocio(db, ini, s.id) && <div className="text-[11px] text-slate-500" title="Previsto all'ordine, prima di pesi, prezzo definitivo e importi a mano">prev. {fmtEuro(previstoNetto(db, ini, s.id))}</div>}
                           <div><button disabled={!perm.gestione} className={`text-[11px] ${persDi(ini, s.id) ? 'text-amber-300' : 'text-slate-500 hover:text-slate-300'}`} onClick={() => setSpOrd(s)}>{etichettaPers(persDi(ini, s.id), regolaCat(ini, catPersona(s, db)))}</button></div></> : <span className="text-slate-600">—</span>}</td>
-                          <td className="px-3 py-2 text-center"><input type="checkbox" disabled={!perm.gestione || !ordinato} className="accent-emerald-500 w-4 h-4" checked={!!sc?.pagato} onChange={e => aggiorna(s.id, { pagato: e.target.checked })} aria-label={`Pagato da ${nominativo(s)}`} /></td>
+                          <td className="px-3 py-1.5 align-top">{(ordinato || (sc?.versato ?? 0) > 0 || (sc?.reso ?? 0) > 0) ? <CellaVersato s={saldoOrdine(db, ini, s.id)} disabled={!perm.gestione} etichetta={nominativo(s)}
+                            onVersato={n => aggiorna(s.id, { versato: n, pagato: null })} onReso={n => aggiorna(s.id, { ...fissaPagato(db, ini, s.id), reso: n || null })} /> : <span className="text-slate-600">—</span>}</td>
                           <td className="px-3 py-1.5"><input disabled={!perm.gestione} maxLength={500} className={inputCls + ' py-1 text-xs min-w-[150px]'} defaultValue={sc?.note ?? ''} key={`${s.id}-${sc?.note ?? ''}`} placeholder={ordinato ? 'Es. resto da dare' : ''} onBlur={e => { if (e.target.value !== (sc?.note ?? '')) aggiorna(s.id, { note: e.target.value || null }) }} /></td></>}
                         <td className="px-5 py-2 text-center"><input type="checkbox" disabled={!perm.consegna || (mod === 'ORDINE' && !ordinato)} className="accent-indigo-500 w-4 h-4" checked={!!sc?.consegnato} onChange={e => aggiorna(s.id, { consegnato: e.target.checked })} aria-label={`Consegnato a ${nominativo(s)}`} /></td>
                       </tr>)
@@ -730,6 +862,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
         onSalva={v => { aggiorna(spOrd.id, { scontoPers: v }); setSpOrd(null); avviso(v ? 'Sconto personale salvato' : 'Sconto automatico') }} />}
       {edit && <IniziativaModal id={id} onClose={() => setEdit(false)} />}
       {confAperta && <ConfezioniModal ini={ini} sid={confAperta.sid} pid={confAperta.pid} attivo={perm.raccolta} onClose={() => setConfAperta(null)} onPatch={patch => aggiorna(confAperta.sid, patch)} />}
+      {pesoAperto && <ConguaglioModal ini={ini} sid={pesoAperto.sid} pid={pesoAperto.pid} attivo={perm.gestione} onClose={() => setPesoAperto(null)} onPatch={patch => aggiorna(pesoAperto.sid, patch)} />}
       {luogoBlocco && <SedeConsegnaModal ini={ini} tutti={dest} filtrati={lista} onClose={() => setLuogoBlocco(false)} />}
       {copiaDa && <CopiaEventoModal ini={ini} onClose={() => setCopiaDa(false)} onAvanti={c => { setCopiaDa(false); setCopia(c) }} />}
       {copia && <IniziativaModal id={null} copia={copia} onClose={() => setCopia(null)} onCreata={nuovo => onApri(nuovo)} />}
@@ -738,6 +871,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
       {confArch && <Conferma testo="Archiviare l'evento?" dettaglio={`«${ini.titolo}» esce dagli eventi attivi e diventa di sola lettura${ini.stato !== 'CHIUSA' ? ` (e passa a «${statoDi(db, 'CHIUSA').nome}»)` : ''}. Resta consultabile in «Archiviati» e nei report; si può ripristinare.`} etichetta="Archivia" onClose={() => setConfArch(false)} onOk={() => archivia(true)} />}
       {modulo && mod === 'TURNI' && <IscrizioniImportModal ini={ini} onClose={() => setModulo(false)} />}
       {modulo && mod === 'ORDINE' && <OrdiniImportModal ini={ini} onClose={() => setModulo(false)} />}
+      {impPesi && <PesiImportModal ini={ini} onClose={() => setImpPesi(false)} />}
       {modulo && mod === 'SCELTA' && <ModuloRisposteModal ini={ini} onClose={() => setModulo(false)} />}
       {confPred && ini.predefinita && <Conferma testo="Assegnare la scelta predefinita?" dettaglio={`I ${mancanti} senza scelta riceveranno «${nomePred}». Si può cambiare a mano dopo.`} onClose={() => setConfPred(false)}
         onOk={() => {

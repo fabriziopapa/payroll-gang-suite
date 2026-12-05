@@ -15,9 +15,11 @@ import {
   movimentiMagazzino, nettoSocio, nomeDi, nominativo, ordineRichieste, pagaPer, perUnita, periodiDovuti, persDi, persona, qta, quotaAnno,
   quotaDi, quotaSocio, regolaCat, regolaTurni, riepilogo, righeOrdiniPerSede, rifDi, scontoOrdine, scontoRichiesta, sedeNome, sociQuota, statoQuota,
   statoPer, tipNome, totaleSocio, versatoQuota,
+  conConguaglio, fmtQuantita, importoRiga, prezzoDi, previstoNetto, qtaConto, saldoOrdine, saldoQuota, saldoRichiesta, saldoTurni, testoSaldoBreve, type Saldo,
 } from './logica'
+import { simbolo } from './unita'
 
-export type TipoReport = 'riepilogo' | 'scelte' | 'fornitore' | 'soci' | 'quote' | 'settimane' | 'movimenti' | 'alimentari'
+export type TipoReport = 'riepilogo' | 'scelte' | 'fornitore' | 'soci' | 'quote' | 'settimane' | 'movimenti' | 'alimentari' | 'conguagli'
 export interface CfgReport {
   tipo: TipoReport; ini: string; sedi: string[]; origine: string; pred: boolean
   tessera: boolean; consegnato: boolean; pagato: boolean; note: boolean; firma: boolean
@@ -50,6 +52,9 @@ export const MODI_CONS_ETICH: Record<Richiesta['modo'], string> = { MANO: 'A man
 
 /** I report che elencano persone o movimenti: il progressivo vi si può aggiungere (non ai prospetti per sede o per prodotto). */
 export const conProgressivo = (cfg: Pick<CfgReport, 'tipo'>): boolean => cfg.tipo !== 'riepilogo' && cfg.tipo !== 'fornitore'
+/** 26.12.05: «manca 8,00», «in più 5,00»… come cella; «da dare» e «da restituire» separati per i totali. */
+const daDare = (x: Saldo): number => Math.max(0, x.saldo)
+const daRendere = (x: Saldo): number => Math.max(0, -x.saldo)
 
 /**
  * Aggiunge la colonna «N.» (subito dopo quella del gruppo, se c'è): le persone o i movimenti si contano
@@ -109,19 +114,21 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
     // 0028: l'esente resta nel report ma non deve nulla; le «non dovute» non ci sono (sociQuota le toglie)
     const esente = (s: Persona) => statoQuota(db, anno, s) === 'ESENTE'
     const dov = (s: Persona) => (esente(s) ? 0 : imp)
-    const lista = perNome(sociQuota(db, anno).filter(s => sediOk(s) && tipOk(s)).filter(s => !cfg.qmodo || quotaSocio(db, anno, s).modo === cfg.qmodo).filter(s => !cfg.soloSaldo || versatoQuota(db, anno, s) < dov(s)))
+    const lista = perNome(sociQuota(db, anno).filter(s => sediOk(s) && tipOk(s)).filter(s => !cfg.qmodo || quotaSocio(db, anno, s).modo === cfg.qmodo).filter(s => !cfg.soloSaldo || saldoQuota(db, anno, s).saldo > 0))
+    // 26.12.05: il restituito (solo se qualcuno ce l'ha); il saldo lo comprende
+    const conReso = lista.some(s => (quotaSocio(db, anno, s).reso ?? 0) > 0)
     const pre = ['Sede di lavoro', ...(cfg.tessera ? ['Tessera'] : []), 'Nominativo', ...(cfg.eta ? ['Età'] : []), 'Tipologia', 'Modalità']
-    const intest = [...pre, ...(cfg.mesi ? MESI : []), 'Dovuto €', 'Versato €', 'Saldo €', ...(cfg.note ? ['Note'] : []), ...(cfg.firma ? ['Firma'] : [])]
-    let tv = 0, td = 0
+    const intest = [...pre, ...(cfg.mesi ? MESI : []), 'Dovuto €', 'Versato €', ...(conReso ? ['Restituito €'] : []), 'Saldo €', ...(cfg.note ? ['Note'] : []), ...(cfg.firma ? ['Firma'] : [])]
+    let tv = 0, td = 0, tr = 0, ts = 0
     const righe: Cella[][] = lista.map(s => {
-      const q = quotaSocio(db, anno, s), v = versatoQuota(db, anno, s); tv += v; td += dov(s)
+      const q = quotaSocio(db, anno, s), v = versatoQuota(db, anno, s), sq = saldoQuota(db, anno, s); tv += v; td += dov(s); tr += sq.reso; ts += sq.saldo
       const nota = s.stato === 'CESSATO' ? ` (cessato ${fmtData(s.cessatoIl)})` : s.stato === 'ELIMINATO' ? ` (eliminato ${fmtData(s.eliminatoIl)})` : s.iscrittoIl.slice(0, 10) >= `${anno}-01-01` ? ` (dal ${fmtData(s.iscrittoIl)})` : ''
       return [sedeNome(db, s.sede), ...(cfg.tessera ? [s.tessera] : []), nominativo(s) + nota, ...(cfg.eta ? [etaDi(s, oggiIso)] : []), TIPOLOGIE[s.tipo][0], esente(s) ? 'Esente' : MODI_QUOTA[q.modo] + (q.modo === 'UNICA' && q.pagataIl ? ` · ${fmtData(q.pagataIl)}` : ''),
-        ...(cfg.mesi ? MESI.map((_, k) => q.modo === 'UNICA' ? (q.pagataIl ? 'X' : '') : q.mesi[k] ? 'X' : '') : []), fmtImp(dov(s)), fmtImp(v), fmtImp(dov(s) - v), ...(cfg.note ? [esente(s) ? [q.motivo, q.note].filter(Boolean).join(' · ') : q.note] : []), ...(cfg.firma ? [''] : [])]
+        ...(cfg.mesi ? MESI.map((_, k) => q.modo === 'UNICA' ? (q.pagataIl ? 'X' : '') : q.mesi[k] ? 'X' : '') : []), fmtImp(dov(s)), fmtImp(v), ...(conReso ? [sq.reso ? fmtImp(sq.reso) : ''] : []), fmtImp(sq.saldo), ...(cfg.note ? [esente(s) ? [q.motivo, q.note].filter(Boolean).join(' · ') : q.note] : []), ...(cfg.firma ? [''] : [])]
     })
     const k0 = pre.length + (cfg.mesi ? 12 : 0)
-    if (righe.length) righe.push(['Totale', ...Array<string>(pre.length - 1 + (cfg.mesi ? 12 : 0)).fill(''), fmtImp(td), fmtImp(tv), fmtImp(td - tv), ...(cfg.note ? [''] : []), ...(cfg.firma ? [''] : [])])
-    return { titolo: `Quote associative ${anno} · quota ${fmtImp(imp)} €`, intest, righe, numCols: new Set([k0, k0 + 1, k0 + 2]), bold: new Set(righe.length ? [righe.length - 1] : []) }
+    if (righe.length) righe.push(['Totale', ...Array<string>(pre.length - 1 + (cfg.mesi ? 12 : 0)).fill(''), fmtImp(td), fmtImp(tv), ...(conReso ? [fmtImp(tr)] : []), fmtImp(ts), ...(cfg.note ? [''] : []), ...(cfg.firma ? [''] : [])])
+    return { titolo: `Quote associative ${anno} · quota ${fmtImp(imp)} €`, intest, righe, numCols: new Set([k0, k0 + 1, k0 + 2, ...(conReso ? [k0 + 3] : [])]), bold: new Set(righe.length ? [righe.length - 1] : []) }
   }
   if (!ini) return { titolo: '', intest: [], righe: [], vuoto: 'Scegli un evento.' }
   if (cfg.tipo === 'alimentari') {
@@ -134,6 +141,50 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
     }
   }
   const mod = ini.modalita
+
+  // ── Conguagli (26.12.05): chi deve ancora dare e a chi va restituito ──
+  if (cfg.tipo === 'conguagli') {
+    type Voce = { gruppo: string; pre: Cella[]; x: Saldo; prev?: number }
+    let voci: Voce[] = []
+    let pre: string[] = []
+    const perSede = cfg.sedeScelte && conLuogo(mod)
+    if (mod === 'MAGAZZINO') {
+      const art = (id: string) => ini.articoli.find(a => a.id === id)?.nome ?? id
+      pre = ['Richiesta il', 'Persona', 'Articolo', 'Q.tà']
+      voci = ini.richieste.slice().sort(ordineRichieste).map(r => ({ gruppo: '', pre: [fmtData(r.dataRich), nomeDi(db, r.persona), art(r.art), r.qta], x: saldoRichiesta(db, ini, r) }))
+    } else {
+      const persone = destinatari(db, ini).filter(s => sediOk(s) && tipOk(s))
+      const lista = perSede ? ordinaSoci(persone) : perNome(persone)
+      pre = [...(perSede ? ['Sede di consegna'] : []), ...(cfg.tessera ? ['Tessera'] : []), 'Nominativo', ...(mod === 'TURNI' ? ['Riferimento'] : [])]
+      voci = lista.map(s => ({
+        gruppo: perSede ? sedeNome(db, sedeDi(s)) : '',
+        pre: [...(perSede ? [sedeNome(db, sedeDi(s))] : []), ...(cfg.tessera ? [s.tessera] : []), nominativo(s), ...(mod === 'TURNI' ? [aCaricoDi(db, ini, s)] : [])],
+        x: mod === 'TURNI' ? saldoTurni(db, ini, s) : saldoOrdine(db, ini, s.id),
+        ...(mod === 'ORDINE' && conConguaglio(ini) && haOrdinato(ini, s.id) ? { prev: previstoNetto(db, ini, s.id) } : {}),
+      }))
+    }
+    voci = voci.filter(v => v.x.saldo !== 0)
+    const cg = voci.some(v => v.prev !== undefined), conReso = voci.some(v => v.x.reso > 0)
+    const intest = [...pre, ...(cg ? ['Previsto €'] : []), 'Dovuto €', 'Versato €', ...(conReso ? ['Restituito €'] : []), 'Da dare €', 'Da restituire €', ...(cfg.firma ? ['Firma'] : [])]
+    const cifre = (v: Voce): Cella[] => [...(cg ? [v.prev !== undefined ? fmtImp(v.prev) : ''] : []), fmtImp(v.x.dovuto), fmtImp(v.x.versato), ...(conReso ? [v.x.reso ? fmtImp(v.x.reso) : ''] : []), daDare(v.x) ? fmtImp(daDare(v.x)) : '', daRendere(v.x) ? fmtImp(daRendere(v.x)) : '']
+    const tot = (vs: Voce[], gruppo: string, etich: string): Cella[] => {
+      const somma = (f: (v: Voce) => number) => fmtImp(vs.reduce((a, v) => a + f(v), 0))
+      return [...(perSede ? [gruppo] : []), ...Array<string>(pre.length - (perSede ? 1 : 0)).fill('').map((_, k) => (k === (cfg.tessera ? 1 : 0) ? etich : '')),
+        ...(cg ? [somma(v => v.prev ?? 0)] : []), somma(v => v.x.dovuto), somma(v => v.x.versato), ...(conReso ? [somma(v => v.x.reso)] : []), somma(v => daDare(v.x)), somma(v => daRendere(v.x)), ...(cfg.firma ? [''] : [])]
+    }
+    const righe: Cella[][] = [], bold = new Set<number>()
+    if (perSede) {
+      const gr = new Map<string, Voce[]>(); for (const v of voci) gr.set(v.gruppo, [...(gr.get(v.gruppo) ?? []), v])
+      gr.forEach((vs, k) => { vs.forEach(v => righe.push([...v.pre, ...cifre(v), ...(cfg.firma ? [''] : [])])); bold.add(righe.length); righe.push(tot(vs, k, 'Totale sede')) })
+    } else voci.forEach(v => righe.push([...v.pre, ...cifre(v), ...(cfg.firma ? [''] : [])]))
+    if (voci.length) { bold.add(righe.length); righe.push(tot(voci, 'Totale complessivo', 'Totale')) }
+    const k0 = pre.length, nNum = (cg ? 1 : 0) + 4 + (conReso ? 1 : 0)
+    return {
+      titolo: `${ini.titolo} · conguagli (da dare ${fmtImp(voci.reduce((a, v) => a + daDare(v.x), 0))} € · da restituire ${fmtImp(voci.reduce((a, v) => a + daRendere(v.x), 0))} €)`,
+      intest, gruppi: perSede, righe, bold, numCols: new Set(Array.from({ length: nNum }, (_, j) => k0 + j)),
+      vuoto: 'Nessun conguaglio: tutti saldati (o nessun versamento da sistemare).',
+    }
+  }
 
   // ── Turni (campi estivi) ──
   if (mod === 'TURNI') {
@@ -151,7 +202,7 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
     }
     if (cfg.tipo === 'scelte') {
       let lista = dest.filter(s => iscrittoTurni(ini, s.id))
-      if (cfg.soloSaldo) lista = lista.filter(s => dovutoTurni(db, ini, s) > (ini.scelte[s.id]?.versato ?? 0))
+      if (cfg.soloSaldo) lista = lista.filter(s => saldoTurni(db, ini, s).saldo > 0)
       const conRifCol = cfg.aCarico && !cfg.perRif
       const pre = ['Nominativo', ...(cfg.eta ? ['Età'] : []), 'Tipologia', ...(conRifCol ? ['Riferimento'] : [])]
       const intest = [...pre, ...per.map(p => p.nome), 'Settimane', 'Quota €', 'Sconto', 'Dovuto €', 'Versato €', 'Saldo €', ...(cfg.note ? ['Note'] : []), ...(cfg.firma ? ['Firma'] : [])]
@@ -159,13 +210,13 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
       const vuoti = (n: number) => Array<string>(Math.max(0, n)).fill('')
       const coda = () => [...(cfg.note ? [''] : []), ...(cfg.firma ? [''] : [])]
       const riga = (s: Persona): Cella[] => {
-        const dov = dovutoTurni(db, ini, s), ver = ini.scelte[s.id]?.versato ?? 0, pp = persDi(ini, s.id)
+        const dov = dovutoTurni(db, ini, s), ver = ini.scelte[s.id]?.versato ?? 0, pp = persDi(ini, s.id), sal = saldoTurni(db, ini, s).saldo
         return [nominativo(s), ...(cfg.eta ? [etaDi(s, ini.data)] : []), nomeTipologia(db, s), ...(conRifCol ? [aCaricoDi(db, ini, s)] : []),
           ...per.map(p => ({ '': '', P: 'P', F: 'F', T: 'tolta' } as Record<StatoPeriodo, string>)[statoPer(ini, s.id, p.id)]), periodiDovuti(ini, s.id), fmtImp(quotaDi(db, ini, s)),
           pp ? (pp.tipo === 'NO' ? 'nessuno (a mano)' : `${fmtSconto(pp)} sul totale (a mano)`) : (fmtSconto(regolaTurni(db, ini, s)) || '—'),
-          fmtImp(dov), fmtImp(ver), fmtImp(dov - ver), ...(cfg.note ? [ini.scelte[s.id]?.note ?? ''] : []), ...(cfg.firma ? [''] : [])]
+          fmtImp(dov), fmtImp(ver), fmtImp(sal), ...(cfg.note ? [ini.scelte[s.id]?.note ?? ''] : []), ...(cfg.firma ? [''] : [])]
       }
-      const tot = (arr: Persona[]): Cella[] => { const n = arr.reduce((a, s) => a + periodiDovuti(ini, s.id), 0), dov = arr.reduce((a, s) => a + dovutoTurni(db, ini, s), 0), ver = arr.reduce((a, s) => a + (ini.scelte[s.id]?.versato ?? 0), 0); return [n, '', '', fmtImp(dov), fmtImp(ver), fmtImp(dov - ver)] }
+      const tot = (arr: Persona[]): Cella[] => { const n = arr.reduce((a, s) => a + periodiDovuti(ini, s.id), 0), dov = arr.reduce((a, s) => a + dovutoTurni(db, ini, s), 0), ver = arr.reduce((a, s) => a + (ini.scelte[s.id]?.versato ?? 0), 0), sal = arr.reduce((a, s) => a + saldoTurni(db, ini, s).saldo, 0); return [n, '', '', fmtImp(dov), fmtImp(ver), fmtImp(sal)] }
       const numCols = [k0, k0 + 1, k0 + 3, k0 + 4, k0 + 5]
       if (!cfg.perRif) {
         lista = ordina(lista)
@@ -200,10 +251,11 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
     if (cfg.tipo === 'scelte') {
       const ric = ini.richieste.filter(r => !cfg.statoRic || r.stato === cfg.statoRic).sort(ordineRichieste)
       return {
-        titolo: `${ini.titolo} · richieste`, intest: ['Richiesta il', 'Persona', ...(cfg.eta ? ['Età'] : []), 'Articolo', 'Q.tà', 'Importo €', 'Sconto', 'Stato', 'Consegnata il', 'Consegna', 'Pagato', ...(cfg.firma ? ['Firma per ricevuta'] : [])],
-        numCols: new Set(cfg.eta ? [4, 5] : [3, 4]),
+        titolo: `${ini.titolo} · richieste`, intest: ['Richiesta il', 'Persona', ...(cfg.eta ? ['Età'] : []), 'Articolo', 'Q.tà', 'Importo €', 'Sconto', 'Stato', 'Consegnata il', 'Consegna', 'Versato €', 'Saldo', ...(cfg.firma ? ['Firma per ricevuta'] : [])],
+        numCols: new Set(cfg.eta ? [4, 5, 11] : [3, 4, 10]),
         righe: ric.map(r => [fmtData(r.dataRich), nomeDi(db, r.persona), ...(cfg.eta ? [etaDi(persona(db, r.persona), r.dataRich)] : []), art(r.art), r.qta, fmtImp(importoRichiesta(db, ini, r)),
-          (r.sconto ? descrScontoPers(r.sconto) : fmtSconto(scontoRichiesta(db, ini, r))) || '—', STATI_RIC_ETICH[r.stato], r.dataCons ? fmtData(r.dataCons) : '', MODI_CONS_ETICH[r.modo], r.pagato ? 'Sì' : 'No', ...(cfg.firma ? [''] : [])]),
+          (r.sconto ? descrScontoPers(r.sconto) : fmtSconto(scontoRichiesta(db, ini, r))) || '—', STATI_RIC_ETICH[r.stato], r.dataCons ? fmtData(r.dataCons) : '', MODI_CONS_ETICH[r.modo],
+          fmtImp(saldoRichiesta(db, ini, r).versato), testoSaldoBreve(saldoRichiesta(db, ini, r)), ...(cfg.firma ? [''] : [])]),
       }
     }
     const c = contiMagazzino(ini)
@@ -218,36 +270,43 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
       const dest = destinatari(db, ini).filter(sediOk)
       const righe: Cella[][] = [], bold = new Set<number>()
       let totE = 0
+      // 26.12.05: con i prodotti a misura, accanto all'ordinato la quantità reale (pesata dove c'è); l'importo è quello definitivo
+      const misura2 = ini.prodotti.some(p => p.aMisura)
+      const vuotoR = misura2 ? [''] : []
       for (const g of gruppiProdotti(ini)) {
         let se = 0, sc = 0, um = ''
         for (const p of g.prod) {
-          const n = dest.reduce((a, s) => a + qta(ini, s.id, p.id), 0)
-          const imp = Math.round(n * p.prezzo); const c = contenutoTot(p, n)
-          se += imp; if (c != null) { sc += c; um = p.contenutoUm }
-          righe.push([tipNome(db, g.tip), p.nome, `${fmtImp(p.prezzo)}${perUnita(p)}`, `${fmtQ(n)}${p.unita === 'kg' ? ' kg' : p.unita === 'lt' ? ' lt' : p.unita === 'cas' ? (n === 1 ? ' cassetta' : ' cassette') : ''}`, fmtImp(imp), c != null ? `${fmtQ(c)} ${p.contenutoUm}` : ''])
+          const chi = dest.filter(s => qta(ini, s.id, p.id) > 0)
+          const n = Math.round(chi.reduce((a, s) => a + qta(ini, s.id, p.id), 0) * 1000) / 1000
+          const nr = Math.round(chi.reduce((a, s) => a + qtaConto(ini, s.id, p), 0) * 1000) / 1000
+          const imp = chi.reduce((a, s) => a + importoRiga(ini, s.id, p), 0); const c = contenutoTot(p, n)
+          se += imp; if (c != null) { sc += c; um = simbolo(p.contenutoUm) }
+          righe.push([tipNome(db, g.tip), p.nome, `${fmtImp(prezzoDi(p))}${perUnita(p)}${p.prezzoDef != null && p.prezzoDef !== p.prezzo ? ' (def.)' : ''}`, fmtQuantita(p, n), ...(misura2 ? [p.aMisura ? fmtQuantita(p, nr) : ''] : []), fmtImp(imp), c != null ? `${fmtQ(c)} ${simbolo(p.contenutoUm)}` : ''])
           // 26.11.25.1: sotto il prodotto, una riga per formato (quante confezioni e quanto fanno) e il resto non confezionabile
           if (formati(p).length && n) {
             const sc2 = sommaConfezioni(ini, dest.map(s => s.id), p), u = umFormato(p)
-            for (const f of formati(p)) righe.push([tipNome(db, g.tip), `↳ ${etichettaFormato(db, p, f)}`, '', contaConfezioni(db, f.tipo, sc2.n[f.id] ?? 0), '', `${fmtQ(misura(p, (sc2.n[f.id] ?? 0) * f.q))} ${u}`])
-            if (sc2.resto > 0) righe.push([tipNome(db, g.tip), '↳ non confezionato', '', '', '', `${fmtQ(misura(p, sc2.resto))} ${u}`])
+            for (const f of formati(p)) righe.push([tipNome(db, g.tip), `↳ ${etichettaFormato(db, p, f)}`, '', contaConfezioni(db, f.tipo, sc2.n[f.id] ?? 0), ...vuotoR, '', `${fmtQ(misura(p, (sc2.n[f.id] ?? 0) * f.q))} ${u}`])
+            if (sc2.resto > 0) righe.push([tipNome(db, g.tip), '↳ non confezionato', '', '', ...vuotoR, '', `${fmtQ(misura(p, sc2.resto))} ${u}`])
           }
         }
-        bold.add(righe.length); righe.push([`Subtotale ${tipNome(db, g.tip)}`, '', '', '', fmtImp(se), um ? `${fmtQ(sc)} ${um}` : '']); totE += se
+        bold.add(righe.length); righe.push([`Subtotale ${tipNome(db, g.tip)}`, '', '', '', ...vuotoR, fmtImp(se), um ? `${fmtQ(sc)} ${um}` : '']); totE += se
       }
-      bold.add(righe.length); righe.push(['Totale complessivo', '', '', '', fmtImp(totE), ''])
+      bold.add(righe.length); righe.push(['Totale complessivo', '', '', '', ...vuotoR, fmtImp(totE), ''])
       const netti = dest.filter(s => haOrdinato(ini, s.id)).reduce((a, s) => a + nettoSocio(db, ini, s.id), 0)
-      if (netti !== totE) { righe.push(['Sconti ai soci (a carico del CRAL)', '', '', '', fmtImp(netti - totE), '']); bold.add(righe.length); righe.push(['Da incassare dai soci', '', '', '', fmtImp(netti), '']) }
-      return { titolo: `${ini.titolo} · ordine al fornitore${ini.fornitore ? ` (${ini.fornitore})` : ''}`, intest: ['Tipologia', 'Prodotto', 'Prezzo €', 'Quantità', 'Importo €', 'Contenuto'], bold, numCols: new Set([2, 3, 4, 5]), righe }
+      if (netti !== totE) { righe.push(['Sconti ai soci (a carico del CRAL)', '', '', '', ...vuotoR, fmtImp(netti - totE), '']); bold.add(righe.length); righe.push(['Da incassare dai soci', '', '', '', ...vuotoR, fmtImp(netti), '']) }
+      return { titolo: `${ini.titolo} · ordine al fornitore${ini.fornitore ? ` (${ini.fornitore})` : ''}`, intest: ['Tipologia', 'Prodotto', 'Prezzo €', 'Quantità', ...(misura2 ? ['Reale'] : []), 'Importo €', 'Contenuto'], bold, numCols: new Set(misura2 ? [2, 3, 4, 5, 6] : [2, 3, 4, 5]), righe }
     }
     if (cfg.tipo === 'scelte') {
       const perSede = cfg.sedeScelte
       let soci = destinatari(db, ini).filter(s => sediOk(s) && tipOk(s))
-      soci = soci.filter(s => cfg.inclusiVuoti || haOrdinato(ini, s.id)).filter(s => !cfg.soloDaPagare || (haOrdinato(ini, s.id) && !ini.scelte[s.id]?.pagato))
+      soci = soci.filter(s => cfg.inclusiVuoti || haOrdinato(ini, s.id)).filter(s => !cfg.soloDaPagare || saldoOrdine(db, ini, s.id).saldo > 0)
       soci = perSede ? ordinaSoci(soci) : perNome(soci)
       const altra = cfg.sedeAltra !== false && soci.some(s => consegnaAltrove(ini, s))
       const pre = [...(perSede ? ['Sede di consegna'] : []), ...(cfg.tessera ? ['Tessera'] : []), 'Nominativo', ...(altra ? [perSede ? 'Sede di lavoro' : 'Sede di consegna'] : []), ...(cfg.eta ? ['Età'] : [])]
       const cs = conScontiIni(ini)
-      const post = [...(cs ? ['Lordo €', 'Sconto'] : []), 'Totale €', ...(cfg.pagato ? ['Pagato'] : []), ...(cfg.consegnato ? ['Consegnato'] : []), ...(cfg.note ? ['Note'] : []), ...(cfg.firma ? ['Firma per ritiro'] : [])]
+      // 26.12.05: con pesi o prezzi definitivi anche il previsto; «Pagato» è diventato versato e saldo
+      const cg = conConguaglio(ini)
+      const post = [...(cs ? ['Lordo €', 'Sconto'] : []), ...(cg ? ['Previsto €'] : []), 'Totale €', ...(cfg.pagato ? ['Versato €', 'Saldo'] : []), ...(cfg.consegnato ? ['Consegnato'] : []), ...(cfg.note ? ['Note'] : []), ...(cfg.firma ? ['Firma per ritiro'] : [])]
       // 26.11.25.1: la quantità di ogni prodotto e, per quelli con le confezioni, una colonna per formato
       const cols = colonneOrdine(ini, soci.map(s => s.id))
       const sotto = (c: ColonnaOrdine) => { const t = sottoColonna(db, c); return t ? ` · ${t}` : '' }
@@ -260,7 +319,8 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
         return [...(perSede ? [sedeNome(db, sedeDi(s))] : []), ...(cfg.tessera ? [s.tessera] : []), nominativo(s), ...(altra ? [sedeNome(db, perSede ? s.sede : sedeDi(s))] : []), ...(cfg.eta ? [etaDi(s, ini.data)] : []),
           ...cols.map(c => cellaColonna(ini, [s.id], c, true)),
           ...(cs ? [o ? fmtImp(totaleSocio(ini, s.id)) : '', o ? (pp ? descrScontoPers(pp) : fmtSconto(scontoOrdine(db, ini, s.id))) : ''] : []),
-          o ? fmtImp(nettoSocio(db, ini, s.id)) : '', ...(cfg.pagato ? [o ? (sc?.pagato ? 'Sì' : 'No') : ''] : []), ...(cfg.consegnato ? [o ? (sc?.consegnato ? 'Sì' : 'No') : ''] : []),
+          ...(cg ? [o ? fmtImp(previstoNetto(db, ini, s.id)) : ''] : []),
+          o ? fmtImp(nettoSocio(db, ini, s.id)) : '', ...(cfg.pagato ? (() => { const x = saldoOrdine(db, ini, s.id); return [x.versato || x.dovuto ? fmtImp(x.versato) : '', testoSaldoBreve(x)] })() : []), ...(cfg.consegnato ? [o ? (sc?.consegnato ? 'Sì' : 'No') : ''] : []),
           ...(cfg.note ? [sc?.note ?? ''] : []), ...(cfg.firma ? [''] : [])]
       }
       // totale (per sede di consegna se si raggruppa): quantità e confezioni da preparare, importi
@@ -268,8 +328,8 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
         const ids = ps.map(s => s.id), ord = ps.filter(s => haOrdinato(ini, s.id))
         return [...(perSede ? [gruppo] : []), ...(cfg.tessera ? [''] : []), etichetta, ...(altra ? [''] : []), ...(cfg.eta ? [''] : []),
           ...cols.map(c => cellaColonna(ini, ids, c, true)),
-          ...(cs ? [fmtImp(ord.reduce((a, s) => a + totaleSocio(ini, s.id), 0)), ''] : []), fmtImp(ord.reduce((a, s) => a + nettoSocio(db, ini, s.id), 0)),
-          ...(cfg.pagato ? [''] : []), ...(cfg.consegnato ? [''] : []), ...(cfg.note ? [''] : []), ...(cfg.firma ? [''] : [])]
+          ...(cs ? [fmtImp(ord.reduce((a, s) => a + totaleSocio(ini, s.id), 0)), ''] : []), ...(cg ? [fmtImp(ord.reduce((a, s) => a + previstoNetto(db, ini, s.id), 0))] : []), fmtImp(ord.reduce((a, s) => a + nettoSocio(db, ini, s.id), 0)),
+          ...(cfg.pagato ? [fmtImp(ps.reduce((a, s) => a + saldoOrdine(db, ini, s.id).versato, 0)), ''] : []), ...(cfg.consegnato ? [''] : []), ...(cfg.note ? [''] : []), ...(cfg.firma ? [''] : [])]
       }
       if (perSede) {
         const gr = new Map<string, Persona[]>()
@@ -280,7 +340,8 @@ function costruisciBase(db: Db, cfg: CfgReport, oggiIso: string): Report {
         if (soci.some(s => haOrdinato(ini, s.id))) { bold.add(righe.length); righe.push(totale(soci, '', 'Totale')) }
       }
       const k0 = pre.length
-      const numCols = new Set([...cols.map((_, j) => k0 + j), ...(cs ? [k0 + cols.length] : []), k0 + cols.length + (cs ? 2 : 0)])
+      const kT = k0 + cols.length + (cs ? 2 : 0) + (cg ? 1 : 0)
+      const numCols = new Set([...cols.map((_, j) => k0 + j), ...(cs ? [k0 + cols.length] : []), ...(cg ? [kT - 1] : []), kT, ...(cfg.pagato ? [kT + 1] : [])])
       return { titolo: `${ini.titolo} · ordini per persona`, intest, sopra, breve, gruppi: perSede, righe, bold, numCols }
     }
     const righeS = righeOrdiniPerSede(db, ini).filter(([k]) => !cfg.sedi.length || cfg.sedi.includes(k))
@@ -330,13 +391,14 @@ function tipiBase(ini: Iniziativa | undefined): Array<[TipoReport, string, strin
   const SOCI: [TipoReport, string, string] = ['soci', 'Elenco soci', 'Nominativi per sede di lavoro, senza evento']
   const QUOTE: [TipoReport, string, string] = ['quote', 'Quote associative', 'Per anno solare: modalità, mesi pagati, dovuto, versato, saldo']
   const m = ini?.modalita
-  if (m === 'TURNI') return [['riepilogo', 'Iscritti per settimana', 'Prenotate, frequentate, tolte, posti e importo'], ['scelte', 'Quote per famiglia', 'Prima il socio o dipendente, sotto i figli: quota, sconto, dovuto, versato, saldo'], ['settimane', 'Elenco per settimana', "Chi c'è settimana per settimana: anche come foglio presenze"], SOCI, QUOTE]
-  if (m === 'MAGAZZINO') return [['riepilogo', 'Giacenze', 'Caricati, consegnati, in giacenza e in attesa per articolo'], ['scelte', 'Richieste', 'Chi ha chiesto cosa, quando e se è stato consegnato'], ['movimenti', 'Registro di magazzino', 'Carichi e consegne in ordine di data, con la giacenza'], SOCI, QUOTE]
+  const CONG: [TipoReport, string, string] = ['conguagli', 'Conguagli', 'Solo chi ha un saldo: chi deve ancora dare e a chi va restituito, con i totali']
+  if (m === 'TURNI') return [['riepilogo', 'Iscritti per settimana', 'Prenotate, frequentate, tolte, posti e importo'], ['scelte', 'Quote per famiglia', 'Prima il socio o dipendente, sotto i figli: quota, sconto, dovuto, versato, saldo'], ['settimane', 'Elenco per settimana', "Chi c'è settimana per settimana: anche come foglio presenze"], CONG, SOCI, QUOTE]
+  if (m === 'MAGAZZINO') return [['riepilogo', 'Giacenze', 'Caricati, consegnati, in giacenza e in attesa per articolo'], ['scelte', 'Richieste', 'Chi ha chiesto cosa, quando e se è stato consegnato'], ['movimenti', 'Registro di magazzino', 'Carichi e consegne in ordine di data, con la giacenza'], CONG, SOCI, QUOTE]
   const ord = m === 'ORDINE'
   return [
     ['riepilogo', 'Quantità per sede', ord ? 'Pezzi per prodotto e importo, sede di consegna per sede' : "Pivot sede di consegna × scelta, con totale: l'ordine al fornitore"],
-    ['scelte', ord ? 'Ordini per persona' : m === 'NESSUNA' ? 'Consegne per persona' : 'Scelte per persona', ord ? 'Quantità, totale €, pagato, note: il foglio degli ordini' : 'Nominativo, sede e scelta: la lista di consegna'],
-    ...(ord ? [['fornitore', 'Ordine al fornitore', 'Per prodotto: prezzo, quantità, importo, litri/kg e, sotto, le confezioni per formato, con subtotali per tipologia'] as [TipoReport, string, string]] : []),
+    ['scelte', ord ? 'Ordini per persona' : m === 'NESSUNA' ? 'Consegne per persona' : 'Scelte per persona', ord ? 'Quantità, previsto e definitivo, versato e saldo, note: il foglio degli ordini' : 'Nominativo, sede e scelta: la lista di consegna'],
+    ...(ord ? [['fornitore', 'Ordine al fornitore', 'Per prodotto: prezzo, quantità ordinata e reale, importo, litri/kg e, sotto, le confezioni per formato, con subtotali per tipologia'] as [TipoReport, string, string], CONG] : []),
     SOCI, QUOTE,
   ]
 }

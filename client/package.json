@@ -1,6 +1,6 @@
 {
   "name": "@payroll-gang/client",
-  "version": "26.11.25.3",
+  "version": "26.12.05",
   "private": true,
   "type": "module",
   "scripts": {

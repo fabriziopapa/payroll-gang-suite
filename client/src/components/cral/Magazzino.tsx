@@ -10,8 +10,9 @@ import type { Iniziativa, Persona, Richiesta } from './tipi'
 import type { Permessi } from './logica'
 import {
   catPersona, codaRichieste, contiMagazzino, destinatari, etichettaPers, fmtData, fmtEuro, importoRichiesta, lordoRichiesta, movimentiMagazzino,
-  nomeDi, nominativo, norm, oggi, ordineRichieste, persona, regolaCat,
+  nomeDi, nominativo, norm, oggi, ordineRichieste, persona, regolaCat, saldoRichiesta, versatoRichiesta,
 } from './logica'
+import { CellaVersato } from './Versamenti'
 import { ScontoPersonaleModal } from './Sconti'
 import { Campo, D, Ico, Modale, Origine, Pill, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario, cardCls, inputCls, thCls, useCral, type Tono, Scorrevole } from './ui'
 
@@ -88,7 +89,7 @@ export function MagazzinoCorpo({ ini, perm }: { ini: Iniziativa; perm: Permessi 
           {perm.raccolta && <button className={btnPrimario} onClick={() => setNuova(true)}><Ico d={D.plus} />Nuova richiesta</button>}
         </div>
         <Scorrevole className="max-h-[520px]"><table className="w-full text-sm">
-          <thead className="sticky top-0 bg-slate-900 text-left text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-5 py-2.5 font-semibold">Richiesta il</th><th className={thCls}>Persona</th><th className={thCls}>Articolo</th><th className={thCls + ' text-right'}>Q.tà</th><th className={thCls + ' text-right'}>Importo</th><th className={thCls}>Stato</th><th className={thCls}>Consegna</th><th className={thCls + ' text-center'}>Pagato</th><th className="px-5 py-2.5 font-semibold text-right">Azioni</th></tr></thead>
+          <thead className="sticky top-0 bg-slate-900 text-left text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-5 py-2.5 font-semibold">Richiesta il</th><th className={thCls}>Persona</th><th className={thCls}>Articolo</th><th className={thCls + ' text-right'}>Q.tà</th><th className={thCls + ' text-right'}>Importo</th><th className={thCls}>Stato</th><th className={thCls}>Consegna</th><th className={thCls + ' text-right'}>Versato</th><th className="px-5 py-2.5 font-semibold text-right">Azioni</th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">
             {lista.map(r => {
               const [sl, st] = STATI_RIC[r.stato]; const imp = importoRichiesta(db, ini, r), lordo = lordoRichiesta(ini, r)
@@ -102,7 +103,9 @@ export function MagazzinoCorpo({ ini, perm }: { ini: Iniziativa; perm: Permessi 
                     <div><button disabled={!perm.gestione || r.stato === 'ANNULLATA'} className={`text-[11px] ${r.sconto ? 'text-amber-300' : 'text-slate-500 hover:text-slate-300'}`} onClick={() => setSpRic(r)}>{etichettaPers(r.sconto, regolaCat(ini, catPersona(persona(db, r.persona), db)))}</button></div></td>
                   <td className="px-3 py-2 whitespace-nowrap"><Pill tono={st}>{sl}</Pill>{r.stato === 'ATTESA' && <span className={`ml-2 text-[11px] ${coda[r.id] === 'pronta' ? 'text-emerald-300' : 'text-amber-400'}`}>{coda[r.id] === 'pronta' ? 'consegnabile' : 'in coda: mancano biglietti'}</span>}</td>
                   <td className="px-3 py-2 text-xs text-slate-400 whitespace-nowrap">{r.stato === 'CONSEGNATA' ? `${fmtData(r.dataCons)} · ${MODI_CONS[r.modo]}` : <select disabled={!perm.gestione || r.stato !== 'ATTESA'} className="bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-xs" value={r.modo} onChange={e => void richiesta(ini.id, r.id, { modo: e.target.value as Richiesta['modo'] })}>{(Object.keys(MODI_CONS) as Array<Richiesta['modo']>).map(k => <option key={k} value={k}>{MODI_CONS[k]}</option>)}</select>}</td>
-                  <td className="px-3 py-2 text-center"><input type="checkbox" className="accent-emerald-500 w-4 h-4" disabled={!perm.gestione || r.stato === 'ANNULLATA'} checked={r.pagato} onChange={e => void richiesta(ini.id, r.id, { pagato: e.target.checked })} aria-label={`Pagato da ${nomeDi(db, r.persona)}`} /></td>
+                  <td className="px-3 py-1.5">{(r.stato !== 'ANNULLATA' || versatoRichiesta(db, ini, r) > 0) ? <CellaVersato s={saldoRichiesta(db, ini, r)} disabled={!perm.gestione} etichetta={nomeDi(db, r.persona)}
+                    onVersato={n => void richiesta(ini.id, r.id, { versato: n, pagato: false })}
+                    onReso={n => void richiesta(ini.id, r.id, { reso: n || null, ...(r.versato == null ? { versato: versatoRichiesta(db, ini, r), pagato: false } : {}) })} /> : <span className="text-slate-600">—</span>}</td>
                   <td className="px-5 py-2"><div className="flex justify-end gap-1.5">
                     {r.stato === 'ATTESA' && perm.consegna && <button className={btnPiccolo + ' bg-emerald-700/80 hover:bg-emerald-600 text-white'} onClick={() => void consegna(r)}>Consegna</button>}
                     {r.stato === 'ATTESA' && perm.gestione && <button className={btnPiccoloSec} onClick={() => void richiesta(ini.id, r.id, { stato: 'ANNULLATA', dataCons: null })}>Annulla</button>}
@@ -113,7 +116,7 @@ export function MagazzinoCorpo({ ini, perm }: { ini: Iniziativa; perm: Permessi 
             {!lista.length && <tr><td colSpan={9} className="px-5 py-10 text-center text-slate-500">Nessuna richiesta con questi filtri.</td></tr>}
           </tbody>
         </table></Scorrevole>
-        <p className="px-5 py-3 border-t border-slate-800 text-xs text-slate-500">Le richieste in attesa si servono in ordine di data: «consegnabile» se la giacenza basta. «Consegna» scala la giacenza con la data di oggi; «Storna consegna» la rimette in magazzino. L'importo tiene conto degli sconti: regola della tipologia (€ a biglietto) o sconto personale sulla richiesta.</p>
+        <p className="px-5 py-3 border-t border-slate-800 text-xs text-slate-500">Le richieste in attesa si servono in ordine di data: «consegnabile» se la giacenza basta. «Consegna» scala la giacenza con la data di oggi; «Storna consegna» la rimette in magazzino. L'importo tiene conto degli sconti: regola della tipologia (€ a biglietto) o sconto personale sulla richiesta. Versato: «10» lo sostituisce, «+5» si somma; «Salda» scrive l'importo; chi ha versato in più (o ha annullato dopo aver pagato) ha il saldo in azzurro e il restituito.</p>
       </div>
       {spRic && <ScontoPersonaleModal titolo={`Sconto · ${nomeDi(db, spRic.persona)}`} sotto={`${spRic.qta} biglietti · sulla richiesta intera`} regola={regolaCat(ini, catPersona(persona(db, spRic.persona), db))} valore={spRic.sconto} lordo={lordoRichiesta(ini, spRic)} onClose={() => setSpRic(null)}
         onSalva={v => { const r = spRic; setSpRic(null); void richiesta(ini.id, r.id, { sconto: v }).then(ok => { if (ok) avviso(v ? 'Sconto personale salvato' : 'Sconto automatico') }) }} />}

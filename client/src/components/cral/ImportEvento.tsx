@@ -1,7 +1,8 @@
 // ============================================================
 // PAYROLL GANG SUITE — Modulo CRAL · importazioni dentro un evento
 // T2 risposte del modulo (scelte) · T3 ordini (anche fogli senza
-// intestazione, es. le mele) · T4 partecipanti singoli.
+// intestazione, es. le mele) · T4 partecipanti singoli · T8 pesi e
+// importi definitivi di chi ha ordinato (26.12.05).
 // Il file lo legge il server (/cral/file/leggi): qui solo l'aggancio.
 // ============================================================
 
@@ -9,8 +10,10 @@ import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { cralApi } from '../../api/endpoints'
 import type { Db, Iniziativa, PatchScelta, Persona } from './tipi'
 import {
-  conDecimali, destinatari, nomeTipologia, fmtEuro, fmtQ, nominativo, norm, normNome, parseEuro, prodLabel, spezzaNominativo, tipNome,
+  destinatari, nomeTipologia, fmtEuro, fmtQ, nominativo, norm, normNome, parseEuro, prodLabel, spezzaNominativo, tipNome,
+  fissaPagato, fmtImp, haOrdinato, importoMano, leggiImporto, nettoSocio, prezzoDi, qta, qtaReale, versatoOrdine,
 } from './logica'
+import { leggiMisura, simbolo } from './unita'
 import { agganciaRiga } from './aggancio'
 import { Modelli, type VoceModello } from './ImportDati'
 import { CellaAggancio, ColonneChiave, PropostaTelefoni, chiaviDi, daProporre, nelFile, proponiTelefoni, useColonne } from './Aggancio'
@@ -33,10 +36,11 @@ export function useFoglio() {
 }
 
 /** I modelli di un'importazione dentro un evento: vuoto e, se ci sono persone, con una riga per partecipante. */
-export function modelliEvento(tracciato: 'T2' | 'T3' | 'T4' | 'T5', ini: Iniziativa, persone: Persona[] = []): VoceModello[] {
+export function modelliEvento(tracciato: 'T2' | 'T3' | 'T4' | 'T5' | 'T8', ini: Iniziativa, persone: Persona[] = []): VoceModello[] {
+  const t8 = tracciato === 'T8'
   return [
     { etichetta: 'Modello Excel vuoto', tracciato, iniziativa: ini.id, titolo: 'Con le colonne di questo evento' },
-    ...(persone.length ? [{ etichetta: `Modello con i partecipanti (${persone.length})`, tracciato, iniziativa: ini.id, ids: persone.map(s => s.id), titolo: 'Una riga per persona, con ID e nominativo: completi le altre colonne e ricarichi' }] : []),
+    ...(persone.length ? [{ etichetta: t8 ? `Modello con chi ha ordinato (${persone.length})` : `Modello con i partecipanti (${persone.length})`, tracciato, iniziativa: ini.id, ids: persone.map(s => s.id), titolo: t8 ? 'Una riga per chi ha ordinato, con quanto ha ordinato: scrivi pesi o importi e ricarica' : 'Una riga per persona, con ID e nominativo: completi le altre colonne e ricarichi' }] : []),
   ]
 }
 
@@ -163,12 +167,13 @@ export function OrdiniImportModal({ ini, onClose }: { ini: Iniziativa; onClose: 
       for (const [p, j] of c.prod) {
         if (j < 0) continue
         const t = v(r, j); if (!t) continue
-        const okT = conDecimali(p) ? /^\d+([.,]\d{1,2})?$/.test(t) : /^\d+$/.test(t)
-        if (!okT) { errori.push(`«${t}» non è una quantità valida (${prodLabel(db, p)})`); continue }
-        const n = +t.replace(',', '.')
-        if (p.max && n > p.max) errori.push(`${p.nome}: ${n} oltre il massimo di ${p.max}`); else if (n) q[p.id] = n
+        // 0032: l'unità del prodotto decide i decimali; si accetta anche l'unità accanto (500 g)
+        const l = leggiMisura(t, p)
+        if ('errore' in l) { errori.push(`«${t}» non è una quantità valida (${prodLabel(db, p)}: ${l.errore})`); continue }
+        const n = l.n
+        if (p.max && n > p.max) errori.push(`${p.nome}: ${fmtQ(n)} oltre il massimo di ${p.max}`); else if (n) q[p.id] = n
       }
-      const calc = ini.prodotti.reduce((a, p) => a + Math.round((q[p.id] ?? 0) * p.prezzo), 0)
+      const calc = ini.prodotti.reduce((a, p) => a + Math.round((q[p.id] ?? 0) * prezzoDi(p)), 0)
       const impFile = c.imp >= 0 && v(r, c.imp) ? parseEuro(v(r, c.imp)) : null
       const avviso2 = impFile !== null && impFile !== calc ? `importo nel file ${fmtEuro(impFile)}, calcolato ${fmtEuro(calc)}` : ''
       return { i, a, q, errori, calc, impFile, avviso: avviso2, nomeFile: nom || v(r, c.email) || v(r, c.tel) || v(r, c.id) || '—', pagato: c.pag >= 0 && /^(SI|SÌ|S|X|1|TRUE)$/i.test(v(r, c.pag)), note: v(r, c.note) }
@@ -188,9 +193,13 @@ export function OrdiniImportModal({ ini, onClose }: { ini: Iniziativa; onClose: 
       const id = finale(e)!.id
       const comeSconto = diffSconto && !!e.avviso && e.impFile !== null && e.impFile < e.calc
       const nota = [e.note || ini.scelte[id]?.note || '', e.avviso && !comeSconto ? `Nel file: ${fmtEuro(e.impFile ?? 0)} (calcolato ${fmtEuro(e.calc)})` : ''].filter(Boolean).join(' · ').slice(0, 500)
-      const dati: PatchScelta = {
-        q: e.q, pagato: e.pagato || !!ini.scelte[id]?.pagato, note: nota,
-        scontoPers: comeSconto ? { tipo: '€', val: e.calc - (e.impFile ?? 0), nota: `dal file: ${fmtEuro(e.impFile ?? 0)} invece di ${fmtEuro(e.calc)}` } : null,
+      const scontoPers = comeSconto ? { tipo: '€' as const, val: e.calc - (e.impFile ?? 0), nota: `dal file: ${fmtEuro(e.impFile ?? 0)} invece di ${fmtEuro(e.calc)}` } : null
+      const dati: PatchScelta = { q: e.q, note: nota, scontoPers }
+      // 26.12.05: PAGATO = versato il dovuto di questo ordine (con lo sconto): un importo, non più una spunta
+      if (e.pagato) {
+        const { scontoPers: _x, ...prima } = ini.scelte[id] ?? {}
+        const sim = { ...ini, scelte: { ...ini.scelte, [id]: { ...prima, q: e.q, ...(scontoPers ? { scontoPers } : {}) } } }
+        dati.versato = nettoSocio(db, sim, id); dati.pagato = null
       }
       return { socio: id, dati }
     })
@@ -291,6 +300,120 @@ export function PartecipantiImportModal({ ini, onClose }: { ini: Iniziativa; onC
                 {!e.p && ordinaNomi(pool.filter(s => !e.a.candidati.some(c => c.id === s.id))).map(s => <option key={s.id} value={`id:${s.id}`}>Assegna a {nominativo(s)} ({nomeTipologia(db, s)})</option>)}
                 <option value="ignora">Ignora</option></select></td>
             </tr>))}</tbody>
+        </table></Scorrevole></div>}
+    </Modale>
+  )
+}
+
+// ── T8 · pesi e importi definitivi (26.12.05) ────────────────
+/** Una colonna del T8: «Tipologia - Prodotto · reale (kg)», «… · €», «Versato». L'ordinato è solo per riferimento. */
+type ColT8 = { k: 'reale' | 'eur'; p: Iniziativa['prodotti'][number] } | { k: 'versato' }
+function colonneT8(db: Db, ini: Iniziativa, intest: string[]): Array<ColT8 | null> {
+  const unico = (nome: string) => ini.prodotti.filter(x => normNome(x.nome) === normNome(nome)).length === 1
+  const eProd = (x: string, p: Iniziativa['prodotti'][number]) => normNome(x) === normNome(`${tipNome(db, p.tipologia)} ${p.nome}`) || (unico(p.nome) && normNome(x) === normNome(p.nome))
+  return intest.map(h0 => {
+    const h = h0.trim()
+    if (/^versato$/i.test(h)) return { k: 'versato' }
+    const k = /\b(reale|peso|pesato)\b/i.test(h) ? 'reale' : /€|\beuro\b|\bimporto\b/i.test(h) ? 'eur' : null
+    if (!k) return null
+    const base = h.replace(/\([^)]*\)/g, ' ').replace(/[·€]/g, ' ').replace(/\b(reale|peso|pesato|importo|euro|definitivo)\b/gi, ' ')
+    const p = ini.prodotti.find(x => eProd(base, x))
+    return p ? { k, p } : null
+  })
+}
+
+export function PesiImportModal({ ini, onClose }: { ini: Iniziativa; onClose: () => void }) {
+  const { db, esegui } = useCral()
+  const { righe, apri, leggo } = useFoglio()
+  const [manuali, setManuali] = useState<Record<number, string>>({})
+  const dest = useMemo(() => destinatari(db, ini), [db, ini])
+  const chiHaOrdinato = useMemo(() => dest.filter(s => haOrdinato(ini, s.id)), [dest, ini])
+  const { col, imposta } = useColonne('T8', righe?.[0] ?? null)
+  const cols = useMemo(() => (righe ? colonneT8(db, ini, righe[0] ?? []) : []), [righe, db, ini])
+  const esiti = useMemo(() => {
+    if (!righe) return []
+    return righe.slice(1).map((r, i) => {
+      const k = chiaviDi(r, col)
+      const a = agganciaRiga(dest, k, { prefisso: db.prefissoTel, tessera: db.tessera })
+      const reale: Record<string, number> = {}, eur: Record<string, number> = {}, errori: string[] = []
+      let versato: string | null = null
+      cols.forEach((c, j) => {
+        const t = (r[j] ?? '').trim()
+        if (!c || !t) return
+        if (c.k === 'versato') { versato = t; return }
+        if (c.k === 'reale') {
+          if (!c.p.aMisura) { errori.push(`${c.p.nome} non è a misura`); return }
+          const l = leggiMisura(t, c.p)
+          if ('errore' in l) errori.push(`${c.p.nome}: ${l.errore}`); else if (l.n > 0) reale[c.p.id] = l.n
+          return
+        }
+        const n = parseEuro(t)
+        if (n === null) errori.push(`${c.p.nome}: «${t}» non è un importo`); else eur[c.p.id] = n
+      })
+      return { i, k, a, reale, eur, versato: versato as string | null, errori }
+    }).filter(e => e.k.email || e.k.nominativo || e.k.telefono || e.k.id)
+  }, [righe, dest, cols, col, db])
+  const finale = (e: (typeof esiti)[number]) => e.a.socio ?? dest.find(s => s.id === manuali[e.i])
+  // vale solo per chi ha ordinato quel prodotto: il resto si mostra e si scarta
+  const calcola = (e: (typeof esiti)[number]) => {
+    const s = finale(e)
+    if (!s) return null
+    const qr: Record<string, number> = {}, ir: Record<string, number> = {}, scartati: string[] = []
+    for (const [pid, n] of Object.entries(e.reale)) { const p = ini.prodotti.find(x => x.id === pid)!; if (qta(ini, s.id, pid) > 0) qr[pid] = n; else scartati.push(p.nome) }
+    for (const [pid, n] of Object.entries(e.eur)) { const p = ini.prodotti.find(x => x.id === pid)!; if (qta(ini, s.id, pid) > 0) ir[pid] = n; else scartati.push(p.nome) }
+    const v = e.versato !== null ? leggiImporto(e.versato, versatoOrdine(db, ini, s.id)) : undefined
+    return { s, qr, ir, scartati: [...new Set(scartati)], versato: v }
+  }
+  const pronte = esiti.flatMap(e => { const c = !e.errori.length ? calcola(e) : null; return c && c.versato !== null && (Object.keys(c.qr).length || Object.keys(c.ir).length || c.versato !== undefined) ? [{ e, c }] : [] })
+  const nNonAgg = esiti.filter(e => !finale(e)).length
+  const nErr = esiti.filter(e => e.errori.length || calcola(e)?.versato === null).length
+  const nCol = cols.filter(Boolean).length
+  async function applica() {
+    const perFonte = new Map<string, Array<{ socio: string; dati: PatchScelta }>>()
+    for (const { c } of pronte) {
+      const sc = ini.scelte[c.s.id]
+      const dati: PatchScelta = {
+        ...fissaPagato(db, ini, c.s.id),
+        ...(Object.keys(c.qr).length ? { qr: { ...(sc?.qr ?? {}), ...c.qr } } : {}),
+        ...(Object.keys(c.ir).length ? { ir: { ...(sc?.ir ?? {}), ...c.ir } } : {}),
+        ...(c.versato !== undefined && c.versato !== null ? { versato: c.versato, pagato: null } : {}),
+      }
+      const k = sc?.fonte ?? 'manuale'
+      perFonte.set(k, [...(perFonte.get(k) ?? []), { socio: c.s.id, dati }])
+    }
+    const r = await esegui(async () => { let n = 0; for (const [fonte, voci] of perFonte) { await cralApi.scelteInBlocco(ini.id, voci, fonte as 'manuale'); n += voci.length } return n },
+      n => `Pesi e importi registrati per ${n} persone`)
+    if (r !== null) onClose()
+  }
+  const cella = (e: (typeof esiti)[number], p: Iniziativa['prodotti'][number]) => {
+    const s = finale(e)
+    const n = e.reale[p.id], m = e.eur[p.id]
+    if (n === undefined && m === undefined) return <span className="text-slate-600">—</span>
+    const fuori = s && !(qta(ini, s.id, p.id) > 0)
+    const prima = s ? (importoMano(ini, s.id, p.id) !== undefined ? `€ ${fmtImp(importoMano(ini, s.id, p.id)!)}` : qtaReale(ini, s.id, p) !== undefined ? `${fmtQ(qtaReale(ini, s.id, p)!)} ${simbolo(p.unita)}` : '') : ''
+    return <span className={fuori ? 'text-slate-500 line-through' : 'text-slate-100'} title={fuori ? 'Non ha ordinato questo prodotto: si scarta' : prima ? `Prima: ${prima}` : undefined}>
+      {n !== undefined && `${fmtQ(n)} ${simbolo(p.unita)}`}{n !== undefined && m !== undefined && ' · '}{m !== undefined && `€ ${fmtImp(m)}`}
+      {s && !fuori && <span className="block text-[10px] text-slate-500">ordinati {fmtQ(qta(ini, s.id, p.id))}{prima ? ` · prima ${prima}` : ''}</span>}</span>
+  }
+  return (
+    <Modale largo titolo="Importa pesi e importi definitivi" sotto="Per chi ha ordinato: quantità reale (peso dopo il taglio) e/o importo per prodotto, e se serve il versato (tracciato T8)." onClose={onClose}
+      piedi={righe && <><span className="text-sm text-slate-400 mr-auto self-center">{pronte.length} da registrare · {nErr} con errori · {nNonAgg} non agganciate</span><button className={btnSecondario} onClick={onClose}>Annulla</button><button className={btnPrimario} disabled={!pronte.length} onClick={() => void applica()}>Registra {pronte.length}</button></>}>
+      {!righe ? <SceltaFile apri={apri} leggo={leggo} modelli={modelliEvento('T8', ini, chiHaOrdinato)} spiega="Colonne «Tipologia - Prodotto · reale» (con l'unità, anche 1047 g o 1,047+0,488) e «… · €». Vale solo per chi ha ordinato quel prodotto. Versato: un importo lo sostituisce, «+5» si somma." /> : <div className="flex flex-col gap-3">
+        <ColonneChiave intest={righe[0] ?? []} col={col} imposta={imposta} />
+        {!nCol && <p className="text-xs text-amber-400">Nessuna colonna di pesi, importi o versato riconosciuta: le intestazioni sono come nel modello («Tipologia - Prodotto · reale (kg)», «Tipologia - Prodotto · €», «Versato»).</p>}
+        <Scorrevole><table className="w-full text-sm">
+          <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500"><th className="px-3 py-2 font-semibold">Nel file</th>{ini.prodotti.filter(p => cols.some(c => c && c.k !== 'versato' && c.p.id === p.id)).map(p => <th key={p.id} className="px-3 py-2 font-semibold normal-case tracking-normal">{prodLabel(db, p)}</th>)}{cols.some(c => c?.k === 'versato') && <th className="px-3 py-2 font-semibold text-right">Versato</th>}<th className="px-3 py-2 font-semibold">Persona</th></tr></thead>
+          <tbody className="divide-y divide-slate-800/70">{esiti.map(e => {
+            const c = calcola(e)
+            return (
+              <tr key={e.i} className={e.errori.length ? 'bg-red-950/20' : ''}>
+                <td className="px-3 py-2 text-xs text-slate-300 whitespace-nowrap">{nelFile(e.k)}</td>
+                {ini.prodotti.filter(p => cols.some(x => x && x.k !== 'versato' && x.p.id === p.id)).map(p => <td key={p.id} className="px-3 py-2 tabular-nums text-xs">{cella(e, p)}</td>)}
+                {cols.some(x => x?.k === 'versato') && <td className="px-3 py-2 text-right tabular-nums text-xs text-slate-200">{e.versato === null ? '—' : c?.versato === null ? <span className="text-red-300">«{e.versato}»?</span> : c ? fmtEuro(c.versato ?? 0) : e.versato}</td>}
+                <td className="px-3 py-2">{e.errori.length ? <span className="text-xs text-red-300">{e.errori.join(' · ')}</span>
+                  : <><CellaAggancio e={e.a} scelta={manuali[e.i] ?? ''} onScelta={id => setManuali({ ...manuali, [e.i]: id })} elenco={chiHaOrdinato} />{c?.scartati.length ? <span className="block text-[11px] text-amber-400">non ha ordinato: {c.scartati.join(', ')} (scartato)</span> : null}</>}</td>
+              </tr>)
+          })}</tbody>
         </table></Scorrevole></div>}
     </Modale>
   )

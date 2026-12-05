@@ -335,6 +335,20 @@ CREATE TABLE IF NOT EXISTS cral_confezioni (
   ordine  INTEGER      NOT NULL DEFAULT 0
 );
 
+-- 0032: unita' di misura dei prodotti (Parametri); i codici pz, cas, kg, lt sono quelli delle config di prima
+CREATE TABLE IF NOT EXISTS cral_unita (
+  id              VARCHAR(8)     PRIMARY KEY CHECK (id ~ '^[a-z0-9]{1,8}$'),
+  nome            VARCHAR(40)    NOT NULL CHECK (char_length(btrim(nome)) > 0),
+  simbolo         VARCHAR(12)    NOT NULL CHECK (char_length(btrim(simbolo)) > 0),
+  grandezza       VARCHAR(10)    NOT NULL CHECK (grandezza IN ('MASSA', 'VOLUME', 'LUNGHEZZA', 'CONTEGGIO')),
+  fattore         NUMERIC(16,6)  NOT NULL DEFAULT 1 CHECK (fattore > 0),
+  decimali        SMALLINT       NOT NULL DEFAULT 0 CHECK (decimali BETWEEN 0 AND 3),
+  confezionabile  BOOLEAN        NOT NULL DEFAULT TRUE,
+  sistema         BOOLEAN        NOT NULL DEFAULT FALSE,
+  attiva          BOOLEAN        NOT NULL DEFAULT TRUE,
+  ordine          INTEGER        NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS cral_soci (
   id             VARCHAR(12)   PRIMARY KEY CHECK (id ~ '^([0-9]{1,10}|EXT-[0-9]{4,6}|FAM-[0-9]{4,6})$'),
   tipo           VARCHAR(3)    NOT NULL CHECK (tipo IN ('SD', 'SE', 'EST', 'FAM')),
@@ -519,6 +533,9 @@ CREATE TABLE IF NOT EXISTS cral_richieste (
   updated_by      UUID          REFERENCES users(id) ON DELETE SET NULL,
   created_at      TIMESTAMPTZ   NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ   NOT NULL DEFAULT now(),
+  -- 0032: versato (NULL = mai scritto: vale «pagato») e restituito, in centesimi
+  versato         INTEGER       CONSTRAINT cral_richieste_versato CHECK (versato IS NULL OR versato >= 0),
+  reso            INTEGER       CONSTRAINT cral_richieste_reso CHECK (reso IS NULL OR reso >= 0),
   CHECK (stato <> 'CONSEGNATA' OR data_consegna IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS cral_richieste_iniziativa ON cral_richieste (iniziativa_id);
@@ -546,6 +563,8 @@ CREATE TABLE IF NOT EXISTS cral_quote (
   motivo      VARCHAR(200) NOT NULL DEFAULT '',
   updated_by  UUID         REFERENCES users(id) ON DELETE SET NULL,
   updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+  -- 0032: restituito a chi ha versato in piu' (centesimi)
+  reso        INTEGER      CONSTRAINT cral_quote_reso CHECK (reso IS NULL OR reso >= 0),
   PRIMARY KEY (anno, socio_id),
   CONSTRAINT cral_quote_importi CHECK (cardinality(importi) = 12 AND 0 <= ALL(importi) AND (versato_unica IS NULL OR versato_unica >= 0)),
   CONSTRAINT cral_quote_stato CHECK (stato IN ('DOVUTA', 'ESENTE', 'NON_DOVUTA'))
@@ -590,6 +609,10 @@ COMMENT ON TABLE cral_iniziative IS
   'Modulo CRAL: eventi. config JSONB = opzioni, prodotti, periodi (settimane), articoli (biglietti), sconti per tipologia; validato dal server (lib/cral.ts).';
 COMMENT ON TABLE cral_scelte IS
   'Modulo CRAL: una riga per persona e evento. dati JSONB = scelta, quantita, settimane, versato, pagato, consegnato, note, riferimento, sconto personale; validato dal server.';
+COMMENT ON TABLE cral_unita IS 'Modulo CRAL: unita di misura dei prodotti (Parametri). Grandezza, fattore rispetto all unita base (kg, l, m), decimali (26.12.05).';
+COMMENT ON COLUMN cral_richieste.versato IS 'Centesimi versati; NULL = mai scritto (vale il vecchio pagato: versato = importo).';
+COMMENT ON COLUMN cral_richieste.reso IS 'Centesimi restituiti a chi ha versato in piu.';
+COMMENT ON COLUMN cral_quote.reso IS 'Centesimi restituiti a chi ha versato in piu.';
 COMMENT ON TABLE cral_confezioni IS 'Modulo CRAL: tipi di confezione (Parametri). I formati dei prodotti stanno in cral_iniziative.config, la scelta a mano in cral_scelte.dati.conf (26.11.25).';
 
 -- Valori iniziali: solo su tabelle vuote, cosi' rilanciarla non duplica e
@@ -640,6 +663,18 @@ SELECT v.id, v.nome, v.ordine FROM (VALUES
   ('VAS', 'Vaschetta', 6)
 ) AS v(id, nome, ordine)
 WHERE NOT EXISTS (SELECT 1 FROM cral_confezioni);
+
+-- 0032
+INSERT INTO cral_unita (id, nome, simbolo, grandezza, fattore, decimali, confezionabile, sistema, ordine) VALUES
+  ('pz',  'Pezzo',        'pz',       'CONTEGGIO', 1,     0, TRUE,  TRUE, 1),
+  ('cas', 'Cassetta',     'cassetta', 'CONTEGGIO', 1,     0, FALSE, TRUE, 2),
+  ('kg',  'Chilogrammo',  'kg',       'MASSA',     1,     3, TRUE,  TRUE, 3),
+  ('hg',  'Etto',         'hg',       'MASSA',     0.1,   2, TRUE,  TRUE, 4),
+  ('g',   'Grammo',       'g',        'MASSA',     0.001, 0, TRUE,  TRUE, 5),
+  ('lt',  'Litro',        'lt',       'VOLUME',    1,     3, TRUE,  TRUE, 6),
+  ('cl',  'Centilitro',   'cl',       'VOLUME',    0.01,  1, TRUE,  TRUE, 7),
+  ('ml',  'Millilitro',   'ml',       'VOLUME',    0.001, 0, TRUE,  TRUE, 8)
+ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO cral_quote_anno (anno, importo_cent)
 SELECT 2026, 6000 WHERE NOT EXISTS (SELECT 1 FROM cral_quote_anno);

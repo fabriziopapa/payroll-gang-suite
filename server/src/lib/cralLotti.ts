@@ -18,7 +18,7 @@ import { ALIMENTARI_VUOTI, CONTATTI_VUOTI, ID_ESIGENZE, ID_ORIGINI, MESSAGGI_CON
 import { z } from 'zod'
 import {
   MODALITA, REGOLE_STATO, rataMese, erroreDati, erroreIniziativa, iniziativaSchema, parametriTesseraSchema, riga, sceltaSchema, scontoPersonale,
-  tesseraNelFormato, usiTolti, confezioniUsate, type ConfigEvento, type ParametriTessera, type UsiEvento,
+  tesseraNelFormato, usiTolti, confezioniUsate, misureUsate, GRANDEZZE, UNITA_DI_SISTEMA, type ConfigEvento, type ParametriTessera, type UnitaMisura, type UsiEvento,
 } from './cral.js'
 import { normalizza } from '../services/emolumenti/nominativi.js'
 import type { CralSocioRow, CralStato } from '../db/IRepository.js'
@@ -27,7 +27,7 @@ export const FORMATO_ARCHIVIO = 'pgs-cral-archivio'
 export const SEZIONI = ['sedi', 'tabelle', 'soci', 'quote', 'eventi'] as const
 export type Sezione = typeof SEZIONI[number]
 export const ORDINE_SEZIONI: Record<Sezione, number> = { sedi: 0, tabelle: 1, soci: 2, quote: 3, eventi: 4 }
-export type Entita = 'sede' | 'tipo' | 'tipologia' | 'confezione' | 'stato' | 'tessera' | 'quotaAnno' | 'persona' | 'quota' | 'evento'
+export type Entita = 'sede' | 'tipo' | 'tipologia' | 'confezione' | 'unita' | 'stato' | 'tessera' | 'quotaAnno' | 'persona' | 'quota' | 'evento'
 
 // ── Formato dell'archivio ────────────────────────────────────
 const DATA       = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -50,6 +50,12 @@ export const tipoArch = z.object({
 export const tipologiaArch = z.object({ id: ID_COD, nome: riga(80, 1), attiva: z.boolean(), ordine: z.number().int() })
 // 0031: tipi di confezione (un archivio di prima non li ha)
 export const confezioneArch = z.object({ id: ID_COD, nome: riga(60, 1), attiva: z.boolean(), ordine: z.number().int() })
+// 0032: unita' di misura (un archivio di prima non le ha: valgono quelle di partenza, che ci sono ovunque)
+export const unitaArch = z.object({
+  id: z.string().regex(/^[a-z0-9]{1,8}$/), nome: riga(40, 1), simbolo: riga(12, 1), grandezza: z.enum(GRANDEZZE),
+  fattore: z.number().positive().max(1_000_000), decimali: z.number().int().min(0).max(3), confezionabile: z.boolean(),
+  attiva: z.boolean(), ordine: z.number().int(),
+})
 // 0030: stati degli eventi (un archivio di prima non li ha: valgono BOZZA, APERTA e CHIUSA, che ci sono ovunque)
 export const statoEventoArch = z.object({
   id: ID_COD, nome: riga(60, 1), colore: z.string().regex(/^#[0-9A-Fa-f]{6}$/), regola: z.enum(REGOLE_STATO), attivo: z.boolean(), ordine: z.number().int(),
@@ -57,6 +63,7 @@ export const statoEventoArch = z.object({
 export const tabelleArch = z.object({
   tipi: z.array(tipoArch).max(200), tipologie: z.array(tipologiaArch).max(200), stati: z.array(statoEventoArch).max(100).optional(),
   confezioni: z.array(confezioneArch).max(200).optional(),
+  unita: z.array(unitaArch).max(200).optional(),
   tessera: parametriTesseraSchema, extProssimo: z.number().int().min(1), famProssimo: z.number().int().min(1),
   quoteAnno: z.array(z.object({ anno: ANNO, importo: z.number().int().min(1).max(10_000_000) })).max(200),
 })
@@ -93,6 +100,8 @@ export const quotaArch = z.object({
   // 0028: dovuta, esente o non dovuta, col motivo (un archivio piu' vecchio non li ha: vale «dovuta»)
   stato: z.enum(['DOVUTA', 'ESENTE', 'NON_DOVUTA']).optional(),
   motivo: riga(200).optional(),
+  // 0032: restituito (un archivio di prima non lo ha)
+  reso: z.number().int().min(0).max(10_000_000).nullable().optional(),
 })
 /** Stato e motivo di una quota d'archivio, con i valori di chi non li ha. */
 const dovutaDi = (q: Pick<QuotaArch, 'stato' | 'motivo'>): { stato: 'DOVUTA' | 'ESENTE' | 'NON_DOVUTA'; motivo: string } => {
@@ -110,6 +119,9 @@ export const eventoArch = iniziativaSchema.extend({
     id: UUID, persona: ID_PERSONA, art: z.string().max(30), qta: z.number().int().min(1).max(1000), dataRich: DATA,
     stato: z.enum(['ATTESA', 'CONSEGNATA', 'ANNULLATA']), dataCons: DATA.nullable(), modo: z.enum(['MANO', 'EMAIL']),
     pagato: z.boolean(), sconto: scontoPersonale.nullable(), note: riga(300),
+    // 0032: versato e restituito (un archivio di prima non li ha)
+    versato: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    reso: z.number().int().min(0).max(100_000_000).nullable().optional(),
   })).max(50_000),
 })
 export const archivioSchema = z.object({
@@ -125,6 +137,7 @@ export type SedeArch = z.infer<typeof sedeArch>
 export type TipoArch = z.infer<typeof tipoArch>
 export type TipologiaArch = z.infer<typeof tipologiaArch>
 export type ConfezioneArch = z.infer<typeof confezioneArch>
+export type UnitaArch = z.infer<typeof unitaArch>
 export type StatoEventoArch = z.infer<typeof statoEventoArch>
 export type TabelleArch = z.infer<typeof tabelleArch>
 export type PersonaArch = z.infer<typeof personaArch>
@@ -253,6 +266,11 @@ export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione
   const statiInArrivo = new Set<string>()
   const annoDst = new Map((dst.tabelle?.quoteAnno ?? []).map(a => [a.anno, a.importo]))
   const anniInArrivo = new Set<number>()
+  // 0032: unita' di misura di qui, e quelle note per gli eventi (di qui, in arrivo, di partenza)
+  const unitaDst = new Map((dst.tabelle?.unita ?? []).map(t => [t.id, t]))
+  const unitaNote: UnitaMisura[] = [
+    ...(dst.tabelle?.unita ?? []), ...(vuole('tabelle') ? (src.tabelle?.unita ?? []).filter(t => !unitaDst.has(t.id)) : []),
+  ].map(t => ({ ...t, sistema: false }))
   if (vuole('tabelle') && src.tabelle) {
     for (const t of src.tabelle.tipi) {
       const d = tipiDst.get(t.id)
@@ -274,6 +292,13 @@ export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione
       if (!d) { out.push({ sezione: 'tabelle', entita: 'confezione', chiave: t.id, tipo: 'NUOVO', delicata: false, etichetta: `Confezione · ${t.nome}`, campi: [{ campo: 'nome', etichetta: 'Nome', prima: null, dopo: t.nome }], record: t }); continue }
       const campi = campiDiversi(d, t, { nome: 'Nome', attiva: 'Attiva' })
       if (campi.length) out.push({ sezione: 'tabelle', entita: 'confezione', chiave: t.id, tipo: 'MODIFICA', delicata: false, etichetta: `Confezione · ${d.nome}`, campi, record: t })
+    }
+    // 0032: unita' di misura. Grandezza, fattore e decimali cambiano il senso delle quantita' salvate: delicata
+    for (const t of src.tabelle.unita ?? []) {
+      const d = unitaDst.get(t.id)
+      if (!d) { out.push({ sezione: 'tabelle', entita: 'unita', chiave: t.id, tipo: 'NUOVO', delicata: false, etichetta: `Unità di misura · ${t.nome} (${t.simbolo})`, campi: [{ campo: 'nome', etichetta: 'Nome', prima: null, dopo: t.nome }, { campo: 'simbolo', etichetta: 'Simbolo', prima: null, dopo: t.simbolo }], record: t }); continue }
+      const campi = campiDiversi(d, t, { nome: 'Nome', simbolo: 'Simbolo', grandezza: 'Grandezza', fattore: 'Fattore', decimali: 'Decimali', confezionabile: 'Ammette confezioni', attiva: 'Attiva' })
+      if (campi.length) out.push({ sezione: 'tabelle', entita: 'unita', chiave: t.id, tipo: 'MODIFICA', delicata: campi.some(c => ['grandezza', 'fattore', 'decimali'].includes(c.campo)), etichetta: `Unità di misura · ${d.nome}`, campi, record: t })
     }
     // 0030: stati degli eventi. Cambiare la regola di uno stato cambia cosa si puo' fare negli eventi: delicata
     for (const t of src.tabelle.stati ?? []) {
@@ -367,6 +392,8 @@ export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione
       const importi = d.importi.map((v, k) => (v > 0 ? v : q.importi[k] ?? 0))
       if (!uguale(importi, d.importi)) campi.push({ campo: 'importi', etichetta: 'Importi versati', prima: d.importi, dopo: importi })
       if (q.versatoUnica !== null && d.versatoUnica === null) campi.push({ campo: 'versatoUnica', etichetta: 'Versato in unica soluzione', prima: null, dopo: q.versatoUnica })
+      // 0032: un restituito registrato la' e non qui
+      if (q.reso && !d.reso) campi.push({ campo: 'reso', etichetta: 'Restituito', prima: null, dopo: q.reso })
       if (q.note && q.note !== d.note) campi.push({ campo: 'note', etichetta: 'Note', prima: d.note, dopo: q.note })
       // 0028: stato e motivo insieme. Cambia chi deve la quota: va confermato a parte (delicata)
       const cambiaDovuta = !uguale(dovutaDi(q), dovutaDi(d))
@@ -386,7 +413,7 @@ export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione
       const e: EventoArch = { ...e0, sedi: e0.sedi.map(x => sedeQui(x) ?? x), scelte }
       const d = eDst.get(e.id)
       const luogoNoto = (id: string) => sedeNota(id)
-      out.push(...(d ? confrontaEvento(e, d, personaNota, statoNoto, luogoNoto) : [nuovoEvento(e, tipoNoto, personaNota, statoNoto, luogoNoto)]))
+      out.push(...(d ? confrontaEvento(e, d, personaNota, statoNoto, luogoNoto, unitaNote) : [nuovoEvento(e, tipoNoto, personaNota, statoNoto, luogoNoto, unitaNote)]))
     }
   }
   return { variazioni: out.map(conBlocchi), sediTradotte, daRimappare: [...identita].filter(([, e]) => e === 'altroId').map(([id]) => id) }
@@ -514,12 +541,12 @@ function scelteValide(e: Pick<EventoArch, 'scelte' | 'config'>, luogoNoto: (id: 
   return e.scelte.filter(x => !erroreDati(x.dati, e.config as ConfigEvento) && (!x.dati.luogo || luogoNoto(x.dati.luogo)))
 }
 
-function nuovoEvento(e: EventoArch, tipoNoto: (t: string) => boolean, personaNota: (id: string) => boolean, statoNoto: (s: string) => boolean = () => true, luogoNoto: (id: string) => boolean = () => true): Variazione {
+function nuovoEvento(e: EventoArch, tipoNoto: (t: string) => boolean, personaNota: (id: string) => boolean, statoNoto: (s: string) => boolean = () => true, luogoNoto: (id: string) => boolean = () => true, unita: readonly UnitaMisura[] = UNITA_DI_SISTEMA): Variazione {
   const part = e.partecipanti.filter(personaNota)
   const sce = scelteValide(e, luogoNoto).filter(x => personaNota(x.socio))
   const ric = e.richieste.filter(r => personaNota(r.persona))
   const fuori = e.partecipanti.length - part.length + e.scelte.length - sce.length + e.richieste.length - ric.length
-  const err = erroreIniziativa(e)
+  const err = erroreIniziativa(e, unita)
   const bloccata = !tipoNoto(e.tipo) ? `il tipo di evento ${e.tipo} non c'è qui (sezione Parametri e tabelle)`
     : !statoNoto(e.stato) ? `lo stato ${e.stato} non c'è qui (sezione Parametri e tabelle)` : err ? `configurazione non valida (${err})` : undefined
   return {
@@ -543,7 +570,7 @@ const CAMPI_EVENTO: Record<string, string> = {
   quota: 'Quota', archiviata: 'Archiviato',
 }
 
-function confrontaEvento(e: EventoArch, d: EventoArch, personaNota: (id: string) => boolean, statoNoto: (s: string) => boolean = () => true, luogoNoto: (id: string) => boolean = () => true): Variazione[] {
+function confrontaEvento(e: EventoArch, d: EventoArch, personaNota: (id: string) => boolean, statoNoto: (s: string) => boolean = () => true, luogoNoto: (id: string) => boolean = () => true, unita: readonly UnitaMisura[] = UNITA_DI_SISTEMA): Variazione[] {
   const campi = campiDiversi(d as unknown as Record<string, unknown>, e as unknown as Record<string, unknown>, CAMPI_EVENTO)
   for (const c of campi) if (c.campo === 'stato' && !statoNoto(e.stato)) c.blocco = `lo stato ${e.stato} non c'è qui`
   const dati = d.scelte.length || d.richieste.length || d.carichi.length
@@ -567,7 +594,7 @@ function confrontaEvento(e: EventoArch, d: EventoArch, personaNota: (id: string)
   if (ric.length) campi.push({ campo: 'richieste', etichetta: 'Richieste di biglietti', prima: `${d.richieste.length}`, dopo: `${ric.filter(r => !ricD.has(r.id)).length} nuove, ${ric.filter(r => ricD.has(r.id)).length} diverse` })
   if (!campi.length) return []
   const unito = { ...d, ...Object.fromEntries(campi.filter(c => c.campo in CAMPI_EVENTO).map(c => [c.campo, (e as Record<string, unknown>)[c.campo]])), config: e.config }
-  const err = erroreIniziativa(unito as EventoArch)
+  const err = erroreIniziativa(unito as EventoArch, unita)
   return [{
     sezione: 'eventi', entita: 'evento', chiave: d.id, tipo: 'MODIFICA', delicata: false, etichetta: `${d.titolo} (${d.anno})`, campi,
     ...(err ? { bloccata: `il risultato non sarebbe valido (${err})` } : {}),
@@ -584,7 +611,9 @@ function usiDi(e: EventoArch): UsiEvento {
   }
   // 26.11.25: i formati scelti a mano qui
   const confezioni = confezioniUsate(e.scelte.map(x => x.dati), e.config as ConfigEvento)
-  return { opz, prodotti, periodi, articoli: new Set([...e.carichi, ...e.richieste].map(x => x.art)), confezioni }
+  // 26.12.05: i prodotti con la quantita' reale scritta qui
+  const misure = misureUsate(e.scelte.map(x => x.dati))
+  return { opz, prodotti, periodi, articoli: new Set([...e.carichi, ...e.richieste].map(x => x.art)), confezioni, misure }
 }
 const riassuntoConfig = (c: ConfigEvento): string =>
   [`${c.opzioni.length} opzioni`, `${c.prodotti.length} prodotti`, `${c.periodi.length} settimane`, `${c.articoli.length} articoli`, `${Object.keys(c.sconti).length} sconti`].join(', ')
@@ -855,12 +884,13 @@ export function archivioDaStato(st: CralStato, meta: { app: string; ambiente: st
     tipologie: st.tipologie.map(t => ({ id: t.id, nome: t.nome, attiva: t.attiva, ordine: t.ordine })),
     stati: st.stati.map(s => ({ id: s.id, nome: s.nome, colore: s.colore, regola: s.regola, attivo: s.attivo, ordine: s.ordine })),
     confezioni: st.confezioni.map(t => ({ id: t.id, nome: t.nome, attiva: t.attiva, ordine: t.ordine })),
+    unita: st.unita.map(t => ({ id: t.id, nome: t.nome, simbolo: t.simbolo, grandezza: t.grandezza, fattore: t.fattore, decimali: t.decimali, confezionabile: t.confezionabile, attiva: t.attiva, ordine: t.ordine })),
     tessera: st.parametri.tessera, extProssimo: st.parametri.extProssimo, famProssimo: st.parametri.famProssimo,
     quoteAnno: st.quoteAnno.map(q => ({ anno: q.anno, importo: q.importo })),
   }
   if (ha('soci')) a.soci = st.soci.map(personaDaRiga)
   if (ha('quote')) a.quote = Object.entries(st.quote).flatMap(([anno, perSocio]) =>
-    Object.entries(perSocio).map(([socio, q]) => ({ anno: +anno, socio, modo: q.modo, mesi: q.mesi, pagataIl: q.pagataIl, note: q.note, importi: q.importi, versatoUnica: q.versatoUnica, stato: q.stato, motivo: q.motivo })))
+    Object.entries(perSocio).map(([socio, q]) => ({ anno: +anno, socio, modo: q.modo, mesi: q.mesi, pagataIl: q.pagataIl, note: q.note, importi: q.importi, versatoUnica: q.versatoUnica, stato: q.stato, motivo: q.motivo, reso: q.reso ?? null })))
   if (ha('eventi')) a.eventi = st.iniziative.map(i => ({
     id: i.id, tipo: i.tipo, titolo: i.titolo, anno: i.anno, data: i.data, scadenza: i.scadenza, stato: i.stato, modalita: i.modalita,
     modoPart: i.modoPart, gruppi: i.gruppi as EventoArch['gruppi'], sedi: i.sedi, predefinita: i.predefinita, fornitore: i.fornitore,
@@ -868,7 +898,7 @@ export function archivioDaStato(st: CralStato, meta: { app: string; ambiente: st
     archiviata: i.archiviata, archiviataDa: i.archiviataDa, archiviataIl: i.archiviataIl, copiatoDa: i.copiatoDa, partecipanti: i.partecipanti,
     scelte: Object.entries(i.scelte).map(([socio, x]) => { const { fonte, ...dati } = x as Record<string, unknown>; return { socio, dati: dati as EventoArch['scelte'][number]['dati'], fonte: (fonte ?? 'manuale') as 'manuale' } }),
     carichi: i.carichi.map(c => ({ id: c.id, art: c.art, qta: c.qta, data: c.data, note: c.note })),
-    richieste: i.richieste.map(r => ({ id: r.id, persona: r.persona, art: r.art, qta: r.qta, dataRich: r.dataRich, stato: r.stato, dataCons: r.dataCons, modo: r.modo, pagato: r.pagato, sconto: (r.sconto ?? null) as EventoArch['richieste'][number]['sconto'], note: r.note })),
+    richieste: i.richieste.map(r => ({ id: r.id, persona: r.persona, art: r.art, qta: r.qta, dataRich: r.dataRich, stato: r.stato, dataCons: r.dataCons, modo: r.modo, pagato: r.pagato, sconto: (r.sconto ?? null) as EventoArch['richieste'][number]['sconto'], note: r.note, versato: r.versato ?? null, reso: r.reso ?? null })),
   }))
   return a
 }

@@ -1,12 +1,13 @@
 // ============================================================
 // PAYROLL GANG SUITE — Modulo CRAL · modelli Excel dei tracciati (26.11.11.1)
 //
-// Un modello per ogni importazione (T1–T7): il primo foglio ha le sole
+// Un modello per ogni importazione (T1–T8): il primo foglio ha le sole
 // intestazioni, scritte come l'import le riconosce da solo, e le celle in
 // formato testo (cosi' Excel non cambia numeri di telefono, tessere e
 // date); il foglio «Esempio» mostra due o tre righe compilate, di fantasia.
 // I modelli degli eventi sono costruiti sull'evento: le opzioni (T2), una
-// colonna per prodotto (T3), una per settimana (T5). A richiesta arrivano
+// colonna per prodotto (T3), una per settimana (T5), quantita' reale e importo
+// definitivo per prodotto (T8). A richiesta arrivano
 // gia' con una riga per partecipante (ID e nominativo): si completa e si
 // ricarica, l'aggancio e' per ID.
 // Gli import leggono il PRIMO foglio: quelli in piu' non danno fastidio.
@@ -14,12 +15,13 @@
 
 import * as XLSX from 'xlsx'
 import type { CralIniziativaRow, CralSocioRow, CralStato } from '../../db/IRepository.js'
+import { unitaDi } from '../../lib/cral.js'
 import { COLONNE_T6, COLONNE_T7 } from './esporta.js'
 
-export const TRACCIATI_MODELLO = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T7V'] as const
+export const TRACCIATI_MODELLO = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T7V', 'T8'] as const
 export type TracciatoModello = typeof TRACCIATI_MODELLO[number]
 /** Tracciati che vogliono un evento, e con quale modalita'. */
-export const MODALITA_MODELLO: Partial<Record<TracciatoModello, CralIniziativaRow['modalita'][]>> = { T2: ['SCELTA'], T3: ['ORDINE'], T5: ['TURNI'] }
+export const MODALITA_MODELLO: Partial<Record<TracciatoModello, CralIniziativaRow['modalita'][]>> = { T2: ['SCELTA'], T3: ['ORDINE'], T5: ['TURNI'], T8: ['ORDINE'] }
 
 interface Foglio { nome: string; intest: string[]; righe: string[][] }
 export interface Modello { file: string; fogli: Foglio[]; persone: number }
@@ -29,13 +31,15 @@ const nominativo = (s: CralSocioRow) => `${s.cognome} ${s.nome}`.trim()
 const perNome = (a: CralSocioRow, b: CralSocioRow) => nominativo(a).localeCompare(nominativo(b), 'it')
 const slug = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
 
-interface Config { opzioni?: Array<{ id: string; etichetta: string }>; prodotti?: Array<{ id: string; tipologia: string; nome: string; unita: string; max: number | null }>; periodi?: Array<{ id: string; nome: string; dal: string; al: string }> }
+interface Config { opzioni?: Array<{ id: string; etichetta: string }>; prodotti?: Array<{ id: string; tipologia: string; nome: string; unita: string; max: number | null; aMisura?: boolean }>; periodi?: Array<{ id: string; nome: string; dal: string; al: string }> }
+/** Una quantita' nell'unita' di vendita, scritta come in Italia (virgola, senza zeri in fondo). */
+const fmtN = (n: number) => String(+n.toFixed(3)).replace('.', ',')
 
 /**
  * `persone`: chi mettere gia' nel modello (solo T2, T3, T5), una riga a testa.
  * `anno`: per il T7. Nomi e numeri degli esempi sono di fantasia.
  */
-export function costruisciModello(t: TracciatoModello, st: Pick<CralStato, 'tipologie' | 'sedi'>, ini: CralIniziativaRow | null, persone: CralSocioRow[], anno: number): Modello {
+export function costruisciModello(t: TracciatoModello, st: Pick<CralStato, 'tipologie' | 'sedi'> & Partial<Pick<CralStato, 'unita'>>, ini: CralIniziativaRow | null, persone: CralSocioRow[], anno: number): Modello {
   const cfg = (ini?.config ?? {}) as Config
   const CHIAVI = ['ID', 'Telefono', 'Email', 'Nominativo']
   const conPersone = persone.length > 0
@@ -97,10 +101,41 @@ export function costruisciModello(t: TracciatoModello, st: Pick<CralStato, 'tipo
     const prod = cfg.prodotti ?? []
     // «Tipologia - Prodotto»: l'intestazione che l'import riconosce
     const col = prod.map(p => `${tip.get(p.tipologia) ?? p.tipologia} - ${p.nome}`)
-    const q = (k: number) => prod.map((p, j) => (j === k % Math.max(1, prod.length) ? (p.unita === 'kg' || p.unita === 'lt' ? '1,5' : '2') : ''))
+    // 0032: l'unita' decide se si scrivono i decimali
+    const um = (p: { unita: string }) => unitaDi(p.unita, st.unita ?? undefined)
+    const q = (k: number) => prod.map((p, j) => (j === k % Math.max(1, prod.length) ? ((um(p)?.decimali ?? 0) > 0 ? '1,5' : '2') : ''))
     return fine('T3', 'Ordini', [...chiavi, ...col, 'PAGATO', 'NOTE'], righePersone(col.length + 2),
       [es('090123', '', '', '', [...q(0), 'SI', '']), es('', '333 123 4567', '', '', [...q(1), '', '']), es('', '', '', 'ROSSI Carla', [...q(0), '', 'ritira il collega'])],
-      [{ nome: 'Prodotti', intest: ['Colonna', 'Quantità', 'Massimo a testa'], righe: prod.map((p, j) => [col[j]!, p.unita === 'kg' ? 'in kg, anche con la virgola' : p.unita === 'lt' ? 'in litri, anche con la virgola' : 'numero intero', p.max ? String(p.max) : '']) }])
+      [{ nome: 'Prodotti', intest: ['Colonna', 'Quantità', 'Massimo a testa'], righe: prod.map((p, j) => {
+        const u = um(p)
+        const come = !u ? '' : (u.decimali > 0 ? `in ${u.simbolo}, anche con la virgola` : `in ${u.simbolo}, numero intero`) + (u.grandezza !== 'CONTEGGIO' ? ` (o con l'unità accanto, es. 500 g)` : '')
+        return [col[j]!, come, p.max ? String(p.max) : '']
+      }) }])
+  }
+  if (t === 'T8') {
+    // 26.12.05: pesi e importi definitivi. Per i prodotti a misura l'ordinato (per riferimento), la quantita'
+    // reale e l'importo; per gli altri solo l'importo, per quando la fattura non torna con il prezzo
+    const tip = new Map(st.tipologie.map(x => [x.id, x.nome]))
+    const prod = cfg.prodotti ?? []
+    const nome = (p: (typeof prod)[number]) => `${tip.get(p.tipologia) ?? p.tipologia} - ${p.nome}`
+    const sim = (p: (typeof prod)[number]) => unitaDi(p.unita, st.unita ?? undefined)?.simbolo ?? p.unita
+    const colonne = prod.flatMap(p => (p.aMisura ? [`${nome(p)} · ordinato (${sim(p)})`, `${nome(p)} · reale (${sim(p)})`, `${nome(p)} · €`] : [`${nome(p)} · €`]))
+    const scelte = (ini?.scelte ?? {}) as Record<string, { q?: Record<string, number> }>
+    const valori = (sid: string) => prod.flatMap(p => { const n = scelte[sid]?.q?.[p.id] ?? 0; return p.aMisura ? [n ? fmtN(n) : '', '', ''] : [''] })
+    const righe = [...persone].sort(perNome).map(s => [s.id, nominativo(s), ...valori(s.id), ''])
+    const es = (id: string, nom: string, v: (p: (typeof prod)[number], k: number) => string[], ver: string) => (conPersone ? [id, nom] : [id, '', '', nom]).concat(prod.flatMap((p, k) => v(p, k)), [ver])
+    const pa = prod.findIndex(p => p.aMisura)
+    return fine('T8', 'Pesi e importi', [...chiavi, ...colonne, 'Versato'], righe, [
+      es('090123', 'ROSSI Maria', (p, k) => (p.aMisura ? ['1,5', k === pa ? '1,535' : '', ''] : ['']), '30,00'),
+      es('', 'BIANCHI Giulia', (p, k) => (p.aMisura ? ['1', k === pa ? '1047 g' : '', ''] : ['']), ''),
+      es('EXT-0004', 'VERDI Carla', (p, k) => (p.aMisura ? ['0,5', '', k === pa ? '12,40' : ''] : ['']), '+5,00'),
+    ], [{ nome: 'Come si compila', intest: ['Colonna', 'Cosa scrivere'], righe: [
+      ['… · ordinato', 'Quello che la persona ha ordinato: solo per riferimento, non si importa'],
+      ['… · reale', "La quantità vera dopo il taglio o la pesatura, nell'unità del prodotto o con l'unità accanto (1047 g, 1,047 kg). Più pezzi: 1,047+0,488"],
+      ['… · €', "L'importo definitivo di quel prodotto per quella persona (fattura per collo): vince sul calcolo peso × prezzo"],
+      ['Versato', 'Quanto ha versato in tutto (sostituisce); con il + davanti si somma a quanto già registrato (+5,00)'],
+      ['', 'Vale solo per chi ha ordinato quel prodotto: le altre righe si mostrano e si scartano'],
+    ] }])
   }
   // T5
   const per = cfg.periodi ?? []

@@ -6,7 +6,7 @@ import { apiFetch } from './client'
 import type { AppSettings, VoceConfig } from '../types'
 import type {
   AnagraficaPgs, ArchivioTestata, Carico, EsitoProva, Iniziativa, Legame, Lotto, ModelloExport, ParametriTessera, PatchScelta, Persona, QuotaSocio, Richiesta,
-  RegolaStato, ScontoPers, Sede, SezioneLotto, StatoApi, StatoEvento, TipoConfezione, TipoEvento, Tipologia, Variazione,
+  RegolaStato, ScontoPers, Sede, SezioneLotto, StatoApi, StatoEvento, TipoConfezione, TipoEvento, Tipologia, UnitaMisura, Variazione,
 } from '../components/cral/tipi'
 
 // ── Tipi risposta dal server ──────────────────────────────────
@@ -1338,6 +1338,10 @@ export const cralApi = {
   creaConfezione: (nome: string) => apiFetch<{ confezione: TipoConfezione }>('/cral/confezioni', corpo('POST', { nome })),
   aggiornaConfezione: (id: string, p: { nome?: string; attiva?: boolean }) =>
     apiFetch<{ confezione: TipoConfezione }>(`/cral/confezioni/${enc(id)}`, corpo('PATCH', p)),
+  /** 0032: unità di misura */
+  creaUnita: (u: Pick<UnitaMisura, 'nome' | 'simbolo' | 'grandezza' | 'fattore' | 'decimali' | 'confezionabile'>) => apiFetch<{ unita: UnitaMisura }>('/cral/unita', corpo('POST', u)),
+  aggiornaUnita: (id: string, p: Partial<Pick<UnitaMisura, 'nome' | 'simbolo' | 'grandezza' | 'fattore' | 'decimali' | 'confezionabile' | 'attiva'>>) =>
+    apiFetch<{ unita: UnitaMisura }>(`/cral/unita/${enc(id)}`, corpo('PATCH', p)),
   salvaTessera: (t: ParametriTessera) => apiFetch<unknown>('/cral/parametri/tessera', corpo('PUT', t)),
 
   creaPersona: (p: CralNuovaPersonaApi) => apiFetch<{ socio: Persona }>('/cral/soci', corpo('POST', p)),
@@ -1356,7 +1360,7 @@ export const cralApi = {
   salvaModelliExport: (modelli: ModelloExport[]) => apiFetch<unknown>('/cral/parametri/modelli-export', corpo('PUT', { modelli })),
   esportaElenco: (b: { ids: string[]; colonne: string[]; solo: ModelloExport['solo']; formato: 'xlsx' | 'csv'; separatore: ';' | ','; titolo: string; iniziativa?: string }) =>
     apiFetch<{ righe: number; base64: string }>('/cral/export/elenco', corpo('POST', b), 60_000),
-  modello: (b: { tracciato: 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'T6' | 'T7' | 'T7V'; iniziativa?: string; ids?: string[]; anno?: number }) =>
+  modello: (b: { tracciato: 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'T6' | 'T7' | 'T7V' | 'T8'; iniziativa?: string; ids?: string[]; anno?: number }) =>
     apiFetch<{ file: string; base64: string }>('/cral/export/modello', corpo('POST', b), 60_000),
   esportaSoci: (ids: string[]) => apiFetch<{ ambiente: string; base64: string }>('/cral/export/soci', corpo('POST', { ids }), 60_000),
   esportaArchivio: (sezioni: SezioneLotto[]) => apiFetch<ArchivioTestata>(`/cral/export/archivio?sezioni=${enc(sezioni.join(','))}`, undefined, 120_000),
@@ -1392,7 +1396,7 @@ export const cralApi = {
   carico: (id: string, c: Omit<Carico, 'id'>) => apiFetch<{ carico: Carico }>(`/cral/iniziative/${enc(id)}/carichi`, corpo('POST', c)),
   richiesta: (id: string, r: Pick<Richiesta, 'persona' | 'art' | 'qta' | 'dataRich' | 'modo' | 'note'>) =>
     apiFetch<{ richiesta: Richiesta }>(`/cral/iniziative/${enc(id)}/richieste`, corpo('POST', r)),
-  aggiornaRichiesta: (id: string, rid: string, p: { stato?: Richiesta['stato']; dataCons?: string | null; modo?: Richiesta['modo']; pagato?: boolean; sconto?: ScontoPers | null; note?: string }) =>
+  aggiornaRichiesta: (id: string, rid: string, p: { stato?: Richiesta['stato']; dataCons?: string | null; modo?: Richiesta['modo']; pagato?: boolean; sconto?: ScontoPers | null; note?: string; versato?: number | null; reso?: number | null }) =>
     apiFetch<{ richiesta: Richiesta }>(`/cral/iniziative/${enc(id)}/richieste/${enc(rid)}`, corpo('PATCH', p)),
 
   quotaAnno: (anno: number, importo: number) => apiFetch<{ ok: true }>(`/cral/quote-anno/${anno}`, corpo('PUT', { importo })),
