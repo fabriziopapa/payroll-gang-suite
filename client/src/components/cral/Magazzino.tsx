@@ -14,7 +14,7 @@ import {
 } from './logica'
 import { CellaVersato } from './Versamenti'
 import { ScontoPersonaleModal } from './Sconti'
-import { Campo, D, Ico, Modale, Origine, Pill, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario, cardCls, inputCls, thCls, useCral, type Tono, Scorrevole } from './ui'
+import { Campo, D, Ico, Modale, Origine, Pill, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario, cardCls, inputCls, thCls, thFermo, rigaFerma2, useCral, type Tono, Scorrevole } from './ui'
 
 export const STATI_RIC: Record<Richiesta['stato'], [string, Tono]> = { ATTESA: ['In attesa', 'warn'], CONSEGNATA: ['Consegnata', 'ok'], ANNULLATA: ['Annullata', 'neutro'] }
 export const MODI_CONS: Record<Richiesta['modo'], string> = { MANO: 'A mano', EMAIL: 'Digitale via email' }
@@ -89,12 +89,12 @@ export function MagazzinoCorpo({ ini, perm }: { ini: Iniziativa; perm: Permessi 
           {perm.raccolta && <button className={btnPrimario} onClick={() => setNuova(true)}><Ico d={D.plus} />Nuova richiesta</button>}
         </div>
         <Scorrevole className="max-h-[520px]"><table className="w-full text-sm">
-          <thead className="sticky top-0 bg-slate-900 text-left text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-5 py-2.5 font-semibold">Richiesta il</th><th className={thCls}>Persona</th><th className={thCls}>Articolo</th><th className={thCls + ' text-right'}>Q.tà</th><th className={thCls + ' text-right'}>Importo</th><th className={thCls}>Stato</th><th className={thCls}>Consegna</th><th className={thCls + ' text-right'}>Versato</th><th className="px-5 py-2.5 font-semibold text-right">Azioni</th></tr></thead>
+          <thead className="sticky top-0 z-10 bg-slate-900 text-left text-[11px] uppercase tracking-wider text-slate-500"><tr><th className="px-5 py-2.5 font-semibold">Richiesta il</th><th className={`${thCls} ${thFermo}`}>Persona</th><th className={thCls}>Articolo</th><th className={thCls + ' text-right'}>Q.tà</th><th className={thCls + ' text-right'}>Importo</th><th className={thCls}>Stato</th><th className={thCls}>Consegna</th><th className={thCls + ' text-right'}>Versato</th><th className="px-5 py-2.5 font-semibold text-right">Azioni</th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">
             {lista.map(r => {
               const [sl, st] = STATI_RIC[r.stato]; const imp = importoRichiesta(db, ini, r), lordo = lordoRichiesta(ini, r)
               return (
-                <tr key={r.id} className="hover:bg-slate-800/30">
+                <tr key={r.id} className={rigaFerma2}>
                   <td className="px-5 py-2 text-slate-400 tabular-nums whitespace-nowrap">{fmtData(r.dataRich)}</td>
                   <td className="px-3 py-2 text-slate-100 whitespace-nowrap">{nomeDi(db, r.persona)}</td>
                   <td className="px-3 py-2 text-slate-300 whitespace-nowrap">{artNome(r.art)}</td>

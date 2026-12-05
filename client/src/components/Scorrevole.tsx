@@ -7,12 +7,16 @@
 // tastiera). Le tabelle con colonne a priorità (classi pgs-p2, pgs-p3)
 // nascondono prima le colonne meno importanti e scorrono di lato solo se
 // non basta. Stili in index.css (.pgs-*).
+// Una colonna ferma a sinistra (th sticky left-0 nell'intestazione, es. il
+// nominativo) non sfuma: la «‹» si mette subito dopo, per non coprirla, e lo
+// scorrimento di lato si aggancia all'inizio delle colonne (.pgs-snap).
 // ============================================================
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
-export interface StatoScorrimento { sx: boolean; dx: boolean; su: boolean; giu: boolean }
-const FERMO: StatoScorrimento = { sx: false, dx: false, su: false, giu: false }
+/** `fermo`: larghezza in px della colonna ferma a sinistra (0 se non c'è). */
+export interface StatoScorrimento { sx: boolean; dx: boolean; su: boolean; giu: boolean; fermo: number }
+const FERMO: StatoScorrimento = { sx: false, dx: false, su: false, giu: false, fermo: 0 }
 
 /**
  * Segue un'area che scorre: dove c'è altro contenuto (per le sfumature e i
@@ -37,13 +41,32 @@ export function useScorrimento<T extends HTMLElement>(adatta = false): { ref: Re
         else if (!fuori && l > 0 && el.clientWidth >= serve.current[l - 1]!) l = (l - 1) as 0 | 1
         if (l !== livello.current) { livello.current = l; setStretta(l); return } // si rimisura dopo il ridisegno
       }
+      // colonna ferma: fin dove arriva, dal bordo sinistro dell'area che scorre
+      const thF = el.querySelector<HTMLElement>('thead th.sticky.left-0')
+      const fermo = thF ? Math.max(0, Math.round(thF.getBoundingClientRect().right - el.getBoundingClientRect().left)) : 0
       const n: StatoScorrimento = {
         sx: el.scrollLeft > 2, dx: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
-        su: el.scrollTop > 2, giu: el.scrollTop + el.clientHeight < el.scrollHeight - 2,
+        su: el.scrollTop > 2, giu: el.scrollTop + el.clientHeight < el.scrollHeight - 2, fermo,
       }
-      el.style.setProperty('--fl', n.sx ? '40px' : '0px'); el.style.setProperty('--fr', n.dx ? '40px' : '0px')
+      // con la colonna ferma lo scorrimento di lato si ferma all'inizio di una colonna (mai un importo
+      // mezzo coperto) e il campo raggiunto col Tab non finisce sotto la colonna ferma
+      el.classList.toggle('pgs-snap', fermo > 0); el.style.scrollPaddingLeft = fermo ? `${fermo}px` : ''
+      // in fondo a destra la fine dello scorrimento cadrebbe a meta' di una colonna: si aggiunge lo spazio
+      // che manca perche' anche l'ultima posizione sia l'inizio di una colonna
+      let extra = 0
+      if (fermo && thF) {
+        const prima = parseFloat(el.style.paddingRight) || 0
+        const fine = el.scrollWidth - prima - el.clientWidth
+        if (fine > 0) {
+          const inizi = Array.from(el.querySelectorAll<HTMLElement>('thead tr:last-child > th:not(.sticky)')).map(h => h.offsetLeft - fermo).filter(x => x >= fine - 1)
+          if (inizi.length) extra = Math.max(0, Math.ceil(Math.min(...inizi) - fine))
+        }
+      }
+      const pr = extra ? `${extra}px` : ''
+      if (el.style.paddingRight !== pr) el.style.paddingRight = pr
+      el.style.setProperty('--fl', n.sx && !fermo ? '40px' : '0px'); el.style.setProperty('--fr', n.dx ? '40px' : '0px')
       el.style.setProperty('--ft', n.su && !testaFissa ? '24px' : '0px'); el.style.setProperty('--fb', n.giu ? '36px' : '0px')
-      setStato(p => (p.sx === n.sx && p.dx === n.dx && p.su === n.su && p.giu === n.giu ? p : n))
+      setStato(p => (p.sx === n.sx && p.dx === n.dx && p.su === n.su && p.giu === n.giu && p.fermo === n.fermo ? p : n))
     }
     const poi = () => { cancelAnimationFrame(af); af = requestAnimationFrame(misura) }
     poi()
@@ -73,7 +96,7 @@ export function Scorrevole({ children, className = '', adatta = false, etichetta
   return (
     <div className={`relative min-w-0 ${fuori}`} data-stretta={stretta || undefined}>
       <div ref={ref} tabIndex={stato.sx || stato.dx || stato.su || stato.giu ? 0 : undefined} className={`pgs-discreto pgs-sfuma overflow-auto focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500/60 ${dentro}`}>{children}</div>
-      {stato.sx && <button type="button" className={`${freccia} left-1.5`} aria-label="Scorri a sinistra" onClick={() => vai(-1)}>‹</button>}
+      {stato.sx && <button type="button" className={`${freccia} ${stato.fermo ? '' : 'left-1.5'}`} style={stato.fermo ? { left: stato.fermo + 6 } : undefined} aria-label="Scorri a sinistra" onClick={() => vai(-1)}>‹</button>}
       {stato.dx && <button type="button" className={`${freccia} right-1.5`} aria-label="Scorri a destra: ci sono altre colonne" onClick={() => vai(1)}>›</button>}
       {stato.giu && <span className={`${pillola} bottom-1.5`} aria-hidden="true">{etichetta}</span>}
     </div>

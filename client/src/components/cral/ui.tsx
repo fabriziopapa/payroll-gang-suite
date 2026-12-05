@@ -19,6 +19,19 @@ export const inputW = inputCls.replace('w-full ', '')
 export const btnPiccoloSec = btnPiccolo + ' bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700'
 export const btnPericolo = 'inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600/90 hover:bg-red-500 text-white text-sm font-medium transition-colors disabled:opacity-40'
 export const thCls = 'px-3 py-2.5 font-semibold'
+/*
+ * Colonna del nominativo ferma a sinistra (computer e telefono): scorrendo di lato fra prodotti, settimane
+ * e versato si vede sempre di chi e' la riga. La riga sotto il mouse e quella in cui si sta scrivendo si
+ * colorano tutte, nome compreso (sfondi pieni: la cella ferma copre quello che le scorre sotto).
+ * Classi scritte per intero, perche' Tailwind le trovi.
+ */
+/** Intestazione della colonna ferma. */
+export const thFermo = 'sticky left-0 z-[2] bg-slate-900 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)]'
+const RIGA_EVIDENZIATA = 'hover:bg-slate-800/30 focus-within:bg-indigo-500/10'
+/** Riga con la prima cella ferma. Sotto i 768 px il nome va a capo in una colonna stretta. */
+export const rigaFerma = `${RIGA_EVIDENZIATA} [&>td:first-child]:sticky [&>td:first-child]:left-0 [&>td:first-child]:z-[1] [&>td:first-child]:bg-slate-900 [&>td:first-child]:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)] [&:hover>td:first-child]:bg-[#141c2f] [&:focus-within>td:first-child]:bg-[#171f3e] max-md:[&>td:first-child]:whitespace-normal max-md:[&>td:first-child]:min-w-[7.5rem] max-md:[&>td:first-child]:max-w-[9rem]`
+/** Riga con la seconda cella ferma (quando prima del nome c'e' una data). */
+export const rigaFerma2 = `${RIGA_EVIDENZIATA} [&>td:nth-child(2)]:sticky [&>td:nth-child(2)]:left-0 [&>td:nth-child(2)]:z-[1] [&>td:nth-child(2)]:bg-slate-900 [&>td:nth-child(2)]:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)] [&:hover>td:nth-child(2)]:bg-[#141c2f] [&:focus-within>td:nth-child(2)]:bg-[#171f3e] max-md:[&>td:nth-child(2)]:whitespace-normal max-md:[&>td:nth-child(2)]:min-w-[7.5rem] max-md:[&>td:nth-child(2)]:max-w-[9rem]`
 export const chipCls = (on: boolean): string => `${btnPiccolo} border ${on ? 'bg-indigo-600/20 text-indigo-300 border-indigo-700' : 'bg-slate-800 text-slate-300 border-slate-700'}`
 export const sceltaCls = (on: boolean): string => `text-left rounded-lg border px-3 py-2.5 transition-colors ${on ? 'border-indigo-500 bg-indigo-950/30' : 'border-slate-700 hover:border-slate-600'}`
 

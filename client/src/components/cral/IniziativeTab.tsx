@@ -28,7 +28,7 @@ import { ModuloRisposteModal, OrdiniImportModal, PartecipantiImportModal, PesiIm
 import { NuovoSocioModal } from './SociTab'
 import {
   Campo, Conferma, D, DiChi, Ico, Interruttore, Modale, Origine, Pill, StatoChip, TipoChip, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario,
-  cardCls, chipCls, etichettaCls, inputCls, inputW, sceltaCls, thCls, useCral, Scorrevole
+  cardCls, chipCls, etichettaCls, inputCls, inputW, sceltaCls, thCls, thFermo, rigaFerma, useCral, Scorrevole
 } from './ui'
 
 
@@ -674,12 +674,7 @@ function CampoQta({ p, valore, disabled, onSalva, etichetta }: { p: Prodotto; va
  * della prima riga dei campi, invece di centrarsi sull'altezza della riga.
  */
 const RIGA_ORDINE = '[&>td]:align-top [&>td:nth-child(-n+3)]:pt-3'
-/**
- * Sul telefono (sotto i 768 px) la tabella delle persone scorre di lato: la colonna del nome resta ferma a
- * sinistra e tessera e sede di lavoro non si mostrano (si vedono nella scheda della persona).
- */
-const NOME_FERMO = 'max-md:sticky max-md:left-0 max-md:z-[2] max-md:bg-slate-900 max-md:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)]'
-const RIGA_MOBILE = `max-md:[&>td:first-child]:sticky max-md:[&>td:first-child]:left-0 max-md:[&>td:first-child]:z-[1] max-md:[&>td:first-child]:bg-slate-900 max-md:[&>td:first-child]:shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)] max-md:[&>td:first-child]:whitespace-normal max-md:[&>td:first-child]:min-w-[7.5rem] max-md:[&>td:first-child]:max-w-[9rem] max-md:[&>td:first-child]:pl-3`
+/** Sotto i 768 px tessera e sede di lavoro non si mostrano (si vedono nella scheda della persona). */
 const SOLO_LARGO = 'max-md:hidden'
 
 function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () => void; onApri: (id: string) => void }) {
@@ -819,9 +814,9 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
               </div>
               <Scorrevole className="max-h-[560px]"><table className="w-full text-sm">
                 <thead className="sticky top-0 bg-slate-900 z-10 text-left text-[11px] uppercase tracking-wider text-slate-500">
-                  {mod === 'ORDINE' && <tr><th colSpan={4} className="max-md:hidden" /><th colSpan={2} className={`md:hidden ${NOME_FERMO}`} />{gruppiProdotti(ini).map(g => <th key={g.tip} colSpan={g.prod.length} className="px-2 pt-2 pb-1 font-semibold text-center text-pink-300/90 border-b border-slate-800">{tipNome(db, g.tip)}</th>)}<th colSpan={4} /></tr>}
+                  {mod === 'ORDINE' && <tr><th className={thFermo} /><th colSpan={3} className="max-md:hidden" /><th className="md:hidden" />{gruppiProdotti(ini).map(g => <th key={g.tip} colSpan={g.prod.length} className="px-2 pt-2 pb-1 font-semibold text-center text-pink-300/90 border-b border-slate-800">{tipNome(db, g.tip)}</th>)}<th colSpan={4} /></tr>}
                   <tr>
-                    <Th k="nom" cls={`px-5 max-md:px-3 py-2.5 font-semibold ${NOME_FERMO}`}>Persona</Th><Th k="tessera" cls={`${thCls} ${SOLO_LARGO}`}>Tessera</Th><Th k="sede" cls={`${thCls} ${SOLO_LARGO}`}>Sede di lavoro</Th><Th k="consegna">Sede di consegna</Th>
+                    <Th k="nom" cls={`px-5 max-md:px-3 py-2.5 font-semibold ${thFermo}`}>Persona</Th><Th k="tessera" cls={`${thCls} ${SOLO_LARGO}`}>Tessera</Th><Th k="sede" cls={`${thCls} ${SOLO_LARGO}`}>Sede di lavoro</Th><Th k="consegna">Sede di consegna</Th>
                     {mod === 'SCELTA' && <Th k="scelta">Scelta</Th>}
                     {mod === 'ORDINE' && ini.prodotti.map(p => <th key={p.id} className="px-2 py-2 font-semibold text-center normal-case tracking-normal" title={`${prodLabel(db, p)} · ${fmtEuro(prezzoDi(p))}${perUnita(p)}${p.prezzoDef != null ? ` (definitivo; previsto ${fmtEuro(p.prezzo)})` : ''}${p.aMisura ? ' · a misura' : ''}${p.max ? ` · max ${p.max}` : ''}`}>{p.nome}<div className={`font-normal tabular-nums ${p.prezzoDef != null ? 'text-emerald-400/80' : 'text-slate-600'}`}>{fmtEuro(prezzoDi(p))}{perUnita(p)}{p.aMisura && <span className="ml-1 text-pink-300/80">· a misura</span>}</div></th>)}
                     {mod === 'ORDINE' && <><Th k="totale" cls={thCls + ' text-right'}>Totale</Th><Th k="saldo" cls={thCls + ' text-right'}>Versato</Th><th className={thCls}>Note</th></>}
@@ -830,7 +825,7 @@ function IniziativaDettaglio({ id, onBack, onApri }: { id: string; onBack: () =>
                   {lista.map(s => {
                     const sc = ini.scelte[s.id]; const ordinato = haOrdinato(ini, s.id)
                     return (
-                      <tr key={s.id} className={`hover:bg-slate-800/30 ${RIGA_MOBILE} ${mod === 'ORDINE' ? RIGA_ORDINE : ''}`}>
+                      <tr key={s.id} className={`${rigaFerma} max-md:[&>td:first-child]:pl-3 ${mod === 'ORDINE' ? RIGA_ORDINE : ''}`}>
                         {nomeCella(s)}
                         <td className={`px-3 py-2 font-mono text-xs text-slate-400 ${SOLO_LARGO}`}>{s.tessera || '—'}</td>
                         <td className={`px-3 py-2 text-slate-400 text-xs whitespace-nowrap ${SOLO_LARGO}`}>{s.sede ? sedeBreve(sedeNome(db, s.sede)) : <span className="text-amber-400">non indicata</span>}</td>

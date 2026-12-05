@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.05.1-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.05.2-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -695,6 +695,15 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.05.2
+**Modulo CRAL: nominativo sempre in vista, anche sul computer, mentre si scrivono quantita' e versato**
+
+- **Colonna del nominativo ferma a sinistra** su computer e telefono nelle tabelle in cui si scrive: persone degli eventi (scelta, senza scelta, ordine: quantita', versato, restituito, consegnato), iscritti dei campi estivi (settimane, versato; anche la riga del socio o dipendente di riferimento, con i suoi tag che scorrono) e richieste del cinema (persona ferma, la data scorre sotto). L'intestazione resta ferma in alto come prima.
+- **Riga evidenziata**: quella sotto il mouse e quella in cui si sta scrivendo si colorano per intero, nome compreso (sul telefono, dove il mouse non c'e', conta la seconda).
+- **Mai un importo mezzo coperto**: scorrendo di lato (dito, rotella, «‹ ›») la tabella si ferma sempre all'inizio di una colonna, subito dopo il nome, anche in fondo a destra (si aggiunge lo spazio che manca). Un campo raggiunto col Tab o col fuoco viene portato in vista fuori dalla colonna ferma. Il bordo sinistro non sfuma piu' (c'e' l'ombra della colonna ferma) e la «‹» sta subito dopo il nome.
+- Client: `components/Scorrevole.tsx` (colonna ferma: aggancio alle colonne, spazio in fondo, freccia), `index.css` (`.pgs-snap`), `cral/ui.tsx` (`thFermo`, `rigaFerma`, `rigaFerma2`), `IniziativeTab.tsx`, `Turni.tsx`, `Magazzino.tsx`. Le altre tabelle di PGS non cambiano (l'aggancio si accende solo se c'e' una colonna ferma). Server e database invariati.
+- Test: client 147, typecheck e build. Ordini, campi estivi e cinema provati in Chrome a 390 e 1280 px con dati inventati: nome fermo, nessuna colonna mezza coperta a varie posizioni e in fondo, campo col fuoco fuori dalla colonna ferma, riga evidenziata, pagina senza scorrimento orizzontale.
 
 ### 26.12.05.1
 **Modulo CRAL: righe degli ordini allineate, pagina dell'evento e unita' di misura sul telefono**

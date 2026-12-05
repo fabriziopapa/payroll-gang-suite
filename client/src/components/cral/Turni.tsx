@@ -19,7 +19,7 @@ import {
 import { CellaVersato } from './Versamenti'
 import { ScontoPersonaleModal } from './Sconti'
 import { SceltaFile, modelliEvento, useFoglio } from './ImportEvento'
-import { D, Ico, Modale, Origine, Pill, avviso, btnPrimario, btnSecondario, cardCls, etichettaCls, inputCls, thCls, useCral, Scorrevole } from './ui'
+import { D, Ico, Modale, Origine, Pill, avviso, btnPrimario, btnSecondario, cardCls, etichettaCls, inputCls, thCls, thFermo, rigaFerma, useCral, Scorrevole } from './ui'
 
 const STATI_PER: Record<StatoPeriodo, [string, string]> = {
   '': ['—', 'text-slate-500'], P: ['Prenotata', 'text-indigo-300 border-indigo-700'], F: ['Frequentata', 'text-emerald-300 border-emerald-700'], T: ['Tolta', 'text-red-300 border-red-900 line-through'],
@@ -70,7 +70,7 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
     const sc1 = ini.scelte[s.id]; const dov = dovutoTurni(db, ini, s); const v = ver(s); const pers = persDi(ini, s.id)
     const oggiCat = catSconto(rifDi(db, ini, s))
     return (
-      <tr key={s.id} className="hover:bg-slate-800/30">
+      <tr key={s.id} className={rigaFerma}>
         {nomeCella(s, { rientro, sotto: sottoRiga(s) })}
         <td className="px-3 py-1.5 whitespace-nowrap">
           <div className={`text-xs tabular-nums ${haSconto(db, ini, s) ? 'text-emerald-300' : 'text-slate-200'}`} title={sc1?.iscr ? `Sconto deciso all'iscrizione del ${fmtData(sc1.iscr.data)}: ${CAT_SCONTO_1[sc1.iscr.cat]}` : ''}>{fmtEuro(quotaDi(db, ini, s))}</div>
@@ -96,9 +96,14 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
     const n = g.membri.length === 1 ? '1 iscritto' : `${g.membri.length} iscritti`
     return (
       <tr key={`g-${g.k}`} className="bg-slate-800/50 border-t border-slate-700">
-        <td colSpan={2 + nPer} className="px-5 py-2">
-          {g.r ? <span className="inline-flex items-center gap-2 flex-wrap"><span className="text-white font-semibold">{nominativo(g.r)}</span><Origine s={g.r} />{g.r.tipo === 'EST' && g.r.matricola && <Pill title="Dipendente con matricola PGS, non iscritto al CRAL">dipendente non socio</Pill>}{pillCat(catSconto(g.r))}<span className="text-xs text-slate-500">{n}</span></span>
-            : <span className="inline-flex items-center gap-2 flex-wrap"><span className="text-slate-300 font-semibold">Senza socio o dipendente di riferimento</span>{pillCat('EST')}<span className="text-xs text-slate-500">{n}</span></span>}
+        {/* nome nella colonna ferma (sfondo pieno = slate-800/50 sul fondo del riquadro), il resto scorre */}
+        <td className="sticky left-0 z-[1] bg-[#172033] shadow-[4px_0_6px_-4px_rgba(0,0,0,0.6)] px-5 py-2 max-md:min-w-[7.5rem] max-md:max-w-[9rem]">
+          <span className={`font-semibold ${g.r ? 'text-white' : 'text-slate-300'}`}>{g.r ? nominativo(g.r) : 'Senza riferimento'}</span>
+          <div className="text-xs text-slate-500">{n}</div>
+        </td>
+        <td colSpan={1 + nPer} className="px-3 py-2">
+          {g.r ? <span className="inline-flex items-center gap-2 flex-wrap"><Origine s={g.r} />{g.r.tipo === 'EST' && g.r.matricola && <Pill title="Dipendente con matricola PGS, non iscritto al CRAL">dipendente non socio</Pill>}{pillCat(catSconto(g.r))}</span>
+            : <span className="inline-flex items-center gap-2 flex-wrap"><span className="text-xs text-slate-400" title="Senza socio o dipendente di riferimento">nessun socio o dipendente</span>{pillCat('EST')}</span>}
         </td>
         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-white font-medium">{dov ? fmtEuro(dov) : '—'}</td>
         <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap text-slate-300">{v ? fmtEuro(v) : '—'}</td>
@@ -142,7 +147,7 @@ export function TurniCorpo({ ini, perm, nomeCella }: { ini: Iniziativa; perm: Pe
         </div>
         <Scorrevole className="max-h-[620px]"><table className="w-full text-sm">
           <thead className="sticky top-0 bg-slate-900 z-10 text-left text-[11px] uppercase tracking-wider text-slate-500"><tr>
-            <th className="px-5 py-2.5 font-semibold">{vista === 'rif' ? 'Socio / dipendente › iscritto' : 'Iscritto'}</th><th className={thCls}>Quota</th>
+            <th className={`px-5 py-2.5 font-semibold ${thFermo}`}>{vista === 'rif' ? 'Socio / dipendente › iscritto' : 'Iscritto'}</th><th className={thCls}>Quota</th>
             {ini.periodi.map(p => <th key={p.id} className="px-2 py-2 font-semibold text-center normal-case tracking-normal whitespace-nowrap">{p.nome}<div className="font-normal text-slate-600 tabular-nums">{ggmm(p.dal)}–{ggmm(p.al)}</div></th>)}
             <th className={thCls + ' text-right'}>Dovuto</th><th className={thCls + ' text-right'}>Versato €</th><th className={thCls + ' text-right'}>Saldo</th><th className={thCls}>Note</th></tr></thead>
           <tbody className="divide-y divide-slate-800/70">

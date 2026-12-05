@@ -63,6 +63,9 @@
 .pgs-discreto:hover, .pgs-discreto:focus-visible { scrollbar-color: rgba(100, 116, 139, 0.7) transparent; }
 .pgs-senza-barra { scrollbar-width: none; }
 .pgs-senza-barra::-webkit-scrollbar { display: none; }
+/* Colonna ferma a sinistra (Scorrevole): di lato ci si ferma all'inizio di una colonna, mai a meta' sotto quella ferma */
+.pgs-snap { scroll-snap-type: x mandatory; }
+.pgs-snap thead tr:last-child > th:not(.sticky) { scroll-snap-align: start; }
 .pgs-sfuma {
   --ft: 0px; --fb: 0px; --fl: 0px; --fr: 0px;
   -webkit-mask-image:
