@@ -37,6 +37,7 @@ import {
   areaConto, EPC_VERSIONE, elencoDalDatabase, normalizzaNazione,
 } from '../lib/areaConto.js'
 import type { NuoveRigheTipoConto } from '../db/IRepository.js'
+import { clientIp } from '../lib/clientIp.js'
 
 // Decisione dell'ufficio: la pagina lavora sui dottorandi, comparto 1.
 const RUOLO    = 'DR'
@@ -50,7 +51,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
   const auditRepo = new PgAuditRepository(app.db)
 
   const pii = { preHandler: [app.authenticate, requireAdmin] }
-  const idParam = z.object({ id: z.string().uuid() })
+  const idParam = z.object({ id: z.guid() })
 
   // Audit NON best-effort, come nel resto di Emolumenti.
   async function audit(
@@ -96,7 +97,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
       progrLiquidazione: z.string().trim().regex(/^\d{3}$/).optional(),
     }).parse(request.body)
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'tipi-conto/recupera', anno: b.anno, mese: b.mese, ruolo: RUOLO,
       comparto: COMPARTO, progrLiquidazione: b.progrLiquidazione ?? null,
     }, 'CINECA_EMOLUMENTI_LOOKUP')
@@ -118,7 +119,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
       progrLiquidazione: b.progrLiquidazione ?? null,
       userId: request.user?.id ?? null, ...dati,
     })
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       op: 'crea', id, anno: b.anno, mese: b.mese, nRighe: dati.righe.length,
     })
     return reply.code(201).send({ id })
@@ -159,7 +160,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
     if (!letta) return reply.code(404).send({ error: 'ELABORAZIONE_NON_TROVATA' })
     const e = letta.elab
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'tipi-conto/riclassifica', id, anno: e.anno, mese: e.mese,
       ruolo: e.ruolo, comparto: e.comparto, progrLiquidazione: e.progrLiquidazione,
     }, 'CINECA_EMOLUMENTI_LOOKUP')
@@ -180,7 +181,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
 
     const ok = await repo.riclassifica(id, dati, request.user?.id ?? null)
     if (!ok) return reply.code(404).send({ error: 'ELABORAZIONE_NON_TROVATA' })
-    await audit(request.user?.id, request.ip, { op: 'riclassifica', id, nRighe: dati.righe.length })
+    await audit(request.user?.id, clientIp(request), { op: 'riclassifica', id, nRighe: dati.righe.length })
     return reply.send({ ok: true })
   })
 
@@ -189,13 +190,13 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
     const esito = await repo.conferma(id, request.user?.id ?? null)
     if (esito === 'non-trovata') return reply.code(404).send({ error: 'ELABORAZIONE_NON_TROVATA' })
     if (esito === 'conflitto')   return reply.code(409).send({ error: 'MESE_GIA_CONFERMATO' })
-    await audit(request.user?.id, request.ip, { op: 'conferma', id })
+    await audit(request.user?.id, clientIp(request), { op: 'conferma', id })
     return reply.send({ ok: true })
   })
 
   app.patch('/:id/righe/:matricola', pii, async (request, reply) => {
     const { id, matricola } = z.object({
-      id: z.string().uuid(), matricola: z.string().regex(/^\d{6}$/),
+      id: z.guid(), matricola: z.string().regex(/^\d{6}$/),
     }).parse(request.params)
     const b = z.object({
       nazIban: z.string().trim().regex(/^[A-Za-z]{2}$/),
@@ -214,20 +215,20 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
     if (esito === 'non-trovata') return reply.code(404).send({ error: 'RIGA_NON_TROVATA' })
     if (esito === 'non-ammessa') return reply.code(409).send({ error: 'RIGA_GIA_CLASSIFICATA_DA_CSA' })
     // Nell'audit la matricola si': e' la traccia di chi ha deciso cosa.
-    await audit(request.user?.id, request.ip, { op: 'nazione-manuale', id, matricola, nazIban: naz, tipoConto: tipo })
+    await audit(request.user?.id, clientIp(request), { op: 'nazione-manuale', id, matricola, nazIban: naz, tipoConto: tipo })
     return reply.send({ ok: true, tipoConto: tipo })
   })
 
   app.get('/:id/txt/:tipo', pii, async (request, reply) => {
     const { id, tipo } = z.object({
-      id: z.string().uuid(), tipo: z.enum(['IT', 'SEPA', 'EXTRA_UE']),
+      id: z.guid(), tipo: z.enum(['IT', 'SEPA', 'EXTRA_UE']),
     }).parse(request.params)
     const letta = await repo.leggi(id)
     if (!letta) return reply.code(404).send({ error: 'ELABORAZIONE_NON_TROVATA' })
     if (letta.elab.stato !== 'confermata') return reply.code(409).send({ error: 'NON_CONFERMATA' })
     const f = fileTxt(letta.elab, letta.righe, tipo)
     if (!f) return reply.code(404).send({ error: 'NESSUNA_MATRICOLA' })
-    await audit(request.user?.id, request.ip, { op: 'txt', id, tipo, nomeFile: f.nomeFile, righe: f.righe })
+    await audit(request.user?.id, clientIp(request), { op: 'txt', id, tipo, nomeFile: f.nomeFile, righe: f.righe })
     return reply.send({ nomeFile: f.nomeFile, contenuto: f.contenuto })
   })
 
@@ -235,7 +236,7 @@ export async function tipiContoRoutes(app: FastifyInstance): Promise<void> {
     const { id } = idParam.parse(request.params)
     const ok = await repo.archivia(id, request.user?.id ?? null)
     if (!ok) return reply.code(404).send({ error: 'ELABORAZIONE_NON_TROVATA' })
-    await audit(request.user?.id, request.ip, { op: 'archivia', id })
+    await audit(request.user?.id, clientIp(request), { op: 'archivia', id })
     return reply.code(204).send()
   })
 }

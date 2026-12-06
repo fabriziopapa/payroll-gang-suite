@@ -44,7 +44,16 @@ export function decrypt(payload: string): string {
   const authTag    = Buffer.from(tagB64, 'base64')
   const ciphertext = Buffer.from(dataB64, 'base64')
 
-  const decipher = createDecipheriv(ALGORITHM, KEY, iv)
+  // SEC (audit 2026-12-06): GCM accetta tag troncati (fino a 4 byte) se la
+  // lunghezza non e' imposta: un tag corto si falsifica per tentativi. Si
+  // accetta solo il tag da 16 byte prodotto da encrypt(). La lunghezza
+  // dell'IV invece non si controlla: GCM lo autentica qualunque sia, e un
+  // dato cifrato in passato con un IV diverso deve restare leggibile.
+  if (authTag.length !== TAG_LENGTH) {
+    throw new Error('Payload cifrato malformato')
+  }
+
+  const decipher = createDecipheriv(ALGORITHM, KEY, iv, { authTagLength: TAG_LENGTH })
   decipher.setAuthTag(authTag)
 
   const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()])

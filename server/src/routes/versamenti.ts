@@ -27,6 +27,7 @@ import { z } from 'zod'
 import { PgVersamentiRepository } from '../db/repositories/PgVersamentiRepository.js'
 import { PgAuditRepository } from '../db/repositories/PgAuditRepository.js'
 import { modelloSchema, erroreModello, normalizzaEmail, rigaSicura } from '../lib/versamenti.js'
+import { clientIp } from '../lib/clientIp.js'
 
 const CODICE  = z.string().trim().regex(/^[A-Za-z0-9._-]{1,20}$/)
 const MESE    = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
@@ -43,7 +44,7 @@ export async function versamentiRoutes(app: FastifyInstance): Promise<void> {
   // Audit NON best-effort: se non si registra, l'operazione risponde errore.
   async function audit(request: FastifyRequest, azione: string, entitaId: string | undefined, dettagli: Record<string, unknown>) {
     await auditRepo.log({
-      userId: request.user?.id, azione, entita: 'versamenti', entitaId, dettagli, ip: request.ip,
+      userId: request.user?.id, azione, entita: 'versamenti', entitaId, dettagli, ip: clientIp(request),
     })
   }
 
@@ -110,7 +111,7 @@ export async function versamentiRoutes(app: FastifyInstance): Promise<void> {
     const b = z.object({
       email:     z.union([z.string().max(6000), z.array(z.string().max(254)).max(50)]).optional(),
       abilitato: z.boolean().optional(),
-      modelloId: z.string().uuid().nullable().optional(),
+      modelloId: z.guid().nullable().optional(),
     }).refine(x => x.email !== undefined || x.abilitato !== undefined || x.modelloId !== undefined)
       .parse(request.body)
 
@@ -160,7 +161,7 @@ export async function versamentiRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.put('/modelli/:id', auth, async (request, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
     const m = modelloSchema.parse(request.body)
     const err = erroreModello(m)
     if (err) return reply.code(400).send({ error: err })
@@ -176,7 +177,7 @@ export async function versamentiRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/modelli/:id/predefinito', auth, async (request, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
     const prima = (await repo.modelli()).find(x => x.predefinito)
     const r = await repo.impostaPredefinito(id, request.user?.id ?? null)
     if (!r) return reply.code(404).send({ error: 'MODELLO_NON_TROVATO' })
@@ -187,7 +188,7 @@ export async function versamentiRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.delete('/modelli/:id', auth, async (request, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
     const m = await repo.modello(id)
     const esito = await repo.eliminaModello(id)
     if (esito.esito === 'non-trovato') return reply.code(404).send({ error: 'MODELLO_NON_TROVATO' })

@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.05.2-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.06.S-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -13,7 +13,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20_LTS-339933?style=flat-square&logo=nodedotjs&logoColor=white)]()
 [![Fastify](https://img.shields.io/badge/Fastify-5-000000?style=flat-square&logo=fastify&logoColor=white)]()
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-4169E1?style=flat-square&logo=postgresql&logoColor=white)]()
-[![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-0.40-C5F74F?style=flat-square&logoColor=black)]()
+[![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-0.45-C5F74F?style=flat-square&logoColor=black)]()
 [![npm workspaces](https://img.shields.io/badge/monorepo-npm_workspaces-cb0000?style=flat-square&logo=npm&logoColor=white)]()
 
 [![Auth](https://img.shields.io/badge/Auth-Passwordless_TOTP-7c3aed?style=flat-square&logo=authy&logoColor=white)]()
@@ -88,6 +88,8 @@ payroll-gang-suite/
 │   │   └── setup.sql            # ★ Setup DB CONSOLIDATO: unico file per installazione da zero
 │   │                            #   (ruolo + database + tutte le tabelle + indici + grants + proprieta + seed)
 │   └── src/
+│       ├── idFissi.test.ts      # gli id si validano con z.guid(), mai .uuid(): gli id fissi di
+│       │                        #   setup.sql (template certificato …0c0001/…0c0002) non sono RFC
 │       ├── config/              # env.ts — variabili ambiente validate Zod (fail-fast)
 │       ├── auth/                # TOTP (RFC 6238) + JWT ES256 + refresh rotante Argon2id
 │       ├── db/
@@ -98,6 +100,10 @@ payroll-gang-suite/
 │       ├── lib/                 # clientIp.ts (IP reale dietro Cloudflare) ·
 │       │                        # ambiente.ts (ambiente dal primo CLIENT_ORIGIN, segno nelle email, con test) ·
 │       │                        # turnstile.ts (verifica Turnstile con motivo del rifiuto, con test) ·
+│       │                        # refreshRiuso.ts (riuso di un refresh token gia' ruotato: tolleranza
+│       │                        #   multi-scheda o revoca di tutte le sessioni, con test) ·
+│       │                        # erroreDb.ts (errori del database senza i valori della query, per
+│       │                        #   log e import_log: drizzle >= 0.44 li mette nel messaggio, con test) ·
 │       │                        # areaConto.ts (regola IT/SEPA/EXTRA_UE — elenco EPC v8.0, con test;
 │       │                        #   unica fonte dell'area del conto, anche per GET /area-conto) ·
 │       │                        # versamenti.ts (email degli enti, schema dei modelli mail, con test) ·
@@ -695,6 +701,23 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.06.S
+**Sicurezza: dipendenze vulnerabili aggiornate, riuso dei refresh token, IP reale nell'audit, tag GCM**
+
+Esito dell'audit del 2026-12-06, condotto su una copia locale con dati inventati.
+
+- **Dipendenze** (`npm audit --omit=dev`: da 1 critica, 5 alte, 1 media, 1 bassa a **0**):
+  - server: `xlsx` 0.18.5 → **0.20.3** dal CDN ufficiale SheetJS (Prototype Pollution e ReDoS; npm non ha versioni corrette), `drizzle-orm` 0.40 → **0.45.4** (SQL injection negli identificatori), `nodemailer` 6 → **10.6.3** (SMTP command injection, destinatario su dominio errato), `zod` 3 → **4.6.7** (esaurimento memoria), `fastify` 5.12.5 → **5.12.8**, `fast-uri` (transitiva) aggiornata;
+  - client: `jspdf` 2.5 → **4.2.1** (DoS/ReDoS, porta con se' `dompurify` corretto).
+  - Adattamenti per drizzle-orm 0.45: dalla 0.44 ogni errore del database arriva come `DrizzleQueryError`, con **i valori della query nel messaggio** (matricola, nominativo, periodo…) e il codice SQLSTATE spostato in `cause`. `lib/erroreDb.ts` lo riporta al messaggio di PostgreSQL con codice e query senza valori: il logger lo applica a ogni chiamata (`app.ts`, hook `logMethod`), `import_log` lo usa per il messaggio dell'import anagrafiche fallito, e la nota d'errore dei lotti CRAL riprende il codice da `cause`. Si toglie anche `detail` di PostgreSQL, che contiene i valori della riga («Key (…)=(…) already exists»): restano codice, vincolo e tabella. `POST /auth/refresh` risponde solo con i suoi codici (`INVALID_REFRESH_TOKEN`, `TOKEN_THEFT_SUSPECTED`, `USER_INACTIVE`, altrimenti `REFRESH_FAILED`): rimandava il messaggio dell'errore, che con drizzle 0.45 conteneva la query SQL, e bastava un cookie con `%00`, senza login, per ottenerlo.
+  - Adattamenti per zod 4: `z.record()` vuole la chiave esplicita (`trasferimento.ts`, `emolumenti.ts`, `settings.ts`). Gli id si validano con **`z.guid()`** al posto di `z.string().uuid()` (37 punti in 13 file): in zod 4 `.uuid()` accetta solo UUID conformi alla RFC e avrebbe rifiutato i template di certificato predefiniti di `setup.sql` (`…0c0001`, `…0c0002`), bloccando `GET /templati-certificato/:id`, `POST /certificati` e `POST /pdf-region-templates`. `z.guid()` ripete il controllo di zod 3; `idFissi.test.ts` vieta `.uuid(` nei sorgenti e verifica tutti gli id fissi degli SQL. I tre `.partial()` (stati evento, unita' CRAL, templati) non hanno `.default()`, quindi il cambio di zod 4 sui default nei campi opzionali non li tocca. Per nodemailer 10: tipo `Transporter` importato per nome (`mailerService.ts`).
+- **Riuso dei refresh token** (`lib/refreshRiuso.ts`, `AuthService.#rilevaRiuso`, `IRefreshTokensRepository.findBySelector`): un token gia' ruotato e ripresentato oltre **60 s** (tolleranza per le schede aperte insieme) revoca **tutte** le sessioni dell'utente e scrive `REFRESH_TOKEN_REUSE_DETECTED` nell'audit. Serve la verifica Argon2 del token: un selector indovinato non basta a far scattare la revoca. La revoca di massa (anche quella gia' esistente per il furto sospetto) ora **cancella** le righe dei token: se restassero revocate, l'altro dispositivo dell'utente ripresentando il suo token farebbe scattare una nuova revoca di massa, e cosi' via a catena.
+- **IP reale nel registro di audit**: tutte le rotte usano `clientIp()` (`CF-Connecting-IP`) al posto di `request.ip`, che dietro Cloudflare e' pilotabile con `X-Forwarded-For` (60 punti in 13 file di `routes/`; prima la correzione SEC-A5 copriva solo l'autenticazione).
+- **AES-256-GCM**: `cryptoService.decrypt` accetta solo tag da 16 byte (`authTagLength`), cosi' un tag troncato non si puo' falsificare per tentativi; stessa opzione in `lib/trasferimento.ts`. La lunghezza dell'IV non si controlla: un dato cifrato in passato con un IV diverso resta leggibile.
+- **`PUT /templati-certificato/:id`** con id inesistente risponde **404** `TEMPLATE_NON_TROVATO`, come `GET /:id` (prima 500).
+- Database invariato (nessuna migrazione). Nessun cambiamento visibile nell'interfaccia.
+- Test: server 212 (211 superati, 1 saltato, 0 falliti; nuovi `refreshRiuso.test.ts`, `idFissi.test.ts` e `erroreDb.test.ts`), client 147, typecheck e build in Node 24 su Linux. Su copia locale: login, rotazione e riuso del refresh token (entro e oltre la tolleranza, senza revoche a catena tra dispositivi), audit con `CF-Connecting-IP`, tag GCM da 4 byte rifiutato e IV da 16 byte ancora leggibile, scansione OWASP ZAP autenticata senza esiti negativi. Confronto con la 26.12.05.2 sullo stesso database: stesse risposte delle API (cambiano solo i testi dei messaggi di validazione, che il client non mostra), stessi fogli Excel/CSV letti e scritti, stessi PDF degli allegati versamenti, stessa email di attivazione (MIME identico), stesso certificato .docx dal template predefinito, stessa configurazione da `.env`; nei log nessun valore delle query.
 
 ### 26.12.05.2
 **Modulo CRAL: nominativo sempre in vista, anche sul computer, mentre si scrivono quantita' e versato**

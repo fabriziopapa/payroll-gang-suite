@@ -21,6 +21,7 @@ import {
   type FamiliareNorm,
 } from '../services/cinecaService.js'
 import type { FamiliareCacheRow, FamiliareCacheInput } from '../db/IRepository.js'
+import { clientIp } from '../lib/clientIp.js'
 
 // Freschezza cache familiari: oltre questa soglia si ribatte CINECA
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000   // 7 giorni
@@ -118,7 +119,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
   // GET /cf?matricola=  — CF dipendente dal dato locale (SGE)
   app.get('/cf', pii, async (request, reply) => {
     const { matricola } = qMatricola.parse(request.query)
-    await audit(request.user?.id, request.ip, { endpoint: 'cf', matricola })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'cf', matricola })
     const rows = await anagRepo.findByMatricola(matricola)
     const codFisc = rows.find(r => r.codFis)?.codFis ?? null
     if (!codFisc) return reply.code(404).send({ error: 'CF_NON_DISPONIBILE' })
@@ -128,7 +129,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
   // GET /familiari?matricola=
   app.get('/familiari', pii, async (request, reply) => {
     const { matricola } = qMatricola.parse(request.query)
-    await audit(request.user?.id, request.ip, { endpoint: 'familiari', matricola })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'familiari', matricola })
     try {
       const { familiari, fromCache } = await resolveNucleo(matricola)
       return reply.send({ matricola, familiari, fromCache })
@@ -142,7 +143,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
     const { matricole } = z.object({
       matricole: z.array(z.string().min(1).max(20)).min(1).max(2000),
     }).parse(request.body)
-    await audit(request.user?.id, request.ip, { endpoint: 'cf-bulk', count: matricole.length })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'cf-bulk', count: matricole.length })
     const map = await anagRepo.getCodFisByMatricole(matricole)
     const out: Record<string, { codFisc: string }> = {}
     for (const [mat, codFisc] of Object.entries(map)) out[mat] = { codFisc }
@@ -156,7 +157,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
     const { matricole } = z.object({
       matricole: z.array(z.string().min(1).max(20)).min(1).max(200),
     }).parse(request.body)
-    await audit(request.user?.id, request.ip, { endpoint: 'figli-giovane-bulk', count: matricole.length })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'figli-giovane-bulk', count: matricole.length })
 
     const out: Record<string, FamiliareNorm | null> = {}
     let risolti = 0, errori = 0
@@ -183,7 +184,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
     const { matricole } = z.object({
       matricole: z.array(z.string().min(1).max(20)).min(1).max(200),
     }).parse(request.body)
-    await audit(request.user?.id, request.ip, { endpoint: 'figli-bulk', count: matricole.length })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'figli-bulk', count: matricole.length })
 
     const out: Record<string, FamiliareNorm[]> = {}
     let conFigli = 0, errori = 0
@@ -205,7 +206,7 @@ export async function cinecaRoutes(app: FastifyInstance): Promise<void> {
   // GET /figlio-giovane?matricola=
   app.get('/figlio-giovane', pii, async (request, reply) => {
     const { matricola } = qMatricola.parse(request.query)
-    await audit(request.user?.id, request.ip, { endpoint: 'figlio-giovane', matricola })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'figlio-giovane', matricola })
     try {
       const { familiari, fromCache } = await resolveNucleo(matricola)
       const figlio = figlioPiuGiovane(familiari)

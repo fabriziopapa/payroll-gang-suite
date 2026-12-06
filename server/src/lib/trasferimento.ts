@@ -91,7 +91,7 @@ export async function decifra(file: Buffer, frase: string): Promise<unknown> {
   if (file.length < LUNG_TESTA + LUNG_SIGILLO || !file.subarray(0, 4).equals(SIGLA)) throw new ErroreFile('FILE_NON_VALIDO')
   if (file[4] !== VERSIONE_FORMATO) throw new ErroreFile('VERSIONE_NON_SUPPORTATA')
   const testa = file.subarray(0, LUNG_TESTA)
-  const d = createDecipheriv('aes-256-gcm', await chiave(frase, testa.subarray(5, 21)), testa.subarray(21, LUNG_TESTA))
+  const d = createDecipheriv('aes-256-gcm', await chiave(frase, testa.subarray(5, 21)), testa.subarray(21, LUNG_TESTA), { authTagLength: LUNG_SIGILLO })
   d.setAAD(testa)
   d.setAuthTag(file.subarray(file.length - LUNG_SIGILLO))
   let compresso: Buffer
@@ -151,7 +151,7 @@ export const contenutoSchema = z.object({
     app: z.string().max(20), ambiente: z.string().max(80), esportato: z.string().max(40), da: z.string().max(100),
     schema: schemaSchema,
     sezioni: z.object({
-      cral: z.object({ sha256: HEX64, parti: z.array(z.enum(SEZIONI)).min(1).max(5), righe: z.record(z.number().int().min(0)) }).optional(),
+      cral: z.object({ sha256: HEX64, parti: z.array(z.enum(SEZIONI)).min(1).max(5), righe: z.record(z.string(), z.number().int().min(0)) }).optional(),
     }),
   }),
   sezioni: z.object({ cral: archivioSchema.optional() }),

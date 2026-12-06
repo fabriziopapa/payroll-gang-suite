@@ -28,6 +28,7 @@ import type { IPaesiContoRepository } from '../db/IRepository.js'
 import {
   classificaNazioni, impostaElencoPaesi, elencoDalDatabase, EPC_VERSIONE, EPC_DATA,
 } from '../lib/areaConto.js'
+import { clientIp } from '../lib/clientIp.js'
 
 /** Quante nazioni per richiesta. I paesi del mondo sono meno di 250. */
 const MAX_NAZIONI = 250
@@ -118,7 +119,7 @@ export async function areaContoRoutes(app: FastifyInstance): Promise<void> {
         codice: b.codice, area: b.area, validoDal, nota: b.nota,
         prima:  esito.chiusa ? { area: esito.chiusa.area, validoDal: esito.chiusa.validoDal } : null,
       },
-      ip:       request.ip,
+      ip:       clientIp(request),
     })
 
     await ricaricaElencoPaesi(repo, request.log)

@@ -11,6 +11,7 @@ import { ZodError } from 'zod'
 
 import { env } from './config/env.js'
 import { clientIp } from './lib/clientIp.js'
+import { perLog } from './lib/erroreDb.js'
 import { db, closeDb } from './db/connection.js'
 import { TOTPAuthModule } from './auth/modules/TOTPAuthModule.js'
 import { AuthService } from './auth/AuthService.js'
@@ -56,9 +57,19 @@ import { PgPaesiContoRepository } from './db/repositories/PgPaesiContoRepository
 // ============================================================
 
 const app = Fastify({
-  logger: env.NODE_ENV === 'development' ? {
-    transport: { target: 'pino-pretty', options: { colorize: true } },
-  } : true,
+  logger: {
+    ...(env.NODE_ENV === 'development'
+      ? { transport: { target: 'pino-pretty', options: { colorize: true } } }
+      : {}),
+    // SEC (audit 2026-12-06): da drizzle-orm 0.44 il messaggio d'errore del
+    // database contiene i valori della query (dati personali). Ogni argomento
+    // passato al logger passa da perLog (lib/erroreDb.ts), che li toglie.
+    hooks: {
+      logMethod(args, method) {
+        method.apply(this, args.map(perLog) as Parameters<typeof method>)
+      },
+    },
+  },
   // SEC-A4 (audit 2026-08-17): la fiducia sugli header X-Forwarded-* è
   // limitata al loopback. `true` significava "fidati dell'INTERA catena XFF":
   // poiché sia nginx (`$proxy_add_x_forwarded_for`, nginx.conf.example:71) sia

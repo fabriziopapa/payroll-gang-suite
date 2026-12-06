@@ -33,6 +33,7 @@ import {
 import { risolviElenco, type AnagraficaPerRicerca } from '../services/emolumenti/nominativi.js'
 import { contiDaTestate, type TestataNorm } from '../services/emolumenti/testate.js'
 import { EPC_VERSIONE } from '../lib/areaConto.js'
+import { clientIp } from '../lib/clientIp.js'
 
 /** Voce della maggiorazione per estero: il caso d'uso che ha originato l'area. */
 const VOCE_MAGGIORAZIONE_ESTERO = '09834'
@@ -114,7 +115,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     // Deduplica preservando l'ordine di inserimento dell'operatore.
     const matricole = [...new Set(b.matricole.map(padMatricola))]
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'csa/voci', nMatricole: matricole.length, codiceVoce, annoDa, annoA,
     })
 
@@ -203,7 +204,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const ruoli     = [...new Set(b.ruoli)]
     const matricole = [...new Set(b.matricole.map(padMatricola))]
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'conti-da-csa', anno: b.anno, mese: b.mese, ruoli, comparto: b.comparto,
       progrLiquidazione: b.progrLiquidazione ?? null, nMatricole: matricole.length,
     })
@@ -254,7 +255,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
       })).min(1).max(MAX_MATRICOLE),
     }).parse(request.body)
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'risolvi-nominativi', nRighe: b.righe.length,
     })
 
@@ -319,7 +320,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const mat  = padMatricola(matricola)
     const rows = await anagRepo.findByMatricola(mat)
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'storico-ruoli', matricola: mat, nRighe: rows.length,
     })
 
@@ -355,7 +356,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
 
     const matricole = [...new Set(b.matricole.map(padMatricola))]
 
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'storico-ruoli-bulk', nMatricole: matricole.length,
     })
 
@@ -404,7 +405,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     })
   }
 
-  const idParam = z.object({ id: z.string().uuid() })
+  const idParam = z.object({ id: z.guid() })
 
   // GET /lavorazioni[?stato=bozza|archiviata] — elenco SENZA il payload
   app.get('/lavorazioni', pii, async (request, reply) => {
@@ -413,7 +414,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     }).parse(request.query)
 
     const righe = await lavRepo.list(q.stato)
-    await auditLav(request.user?.id, request.ip, {
+    await auditLav(request.user?.id, clientIp(request), {
       op: 'list', stato: q.stato ?? 'tutte', n: righe.length,
     })
     return reply.send({ lavorazioni: righe })
@@ -425,7 +426,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const row = await lavRepo.get(id)
     if (!row) return reply.code(404).send({ error: 'LAVORAZIONE_NON_TROVATA' })
 
-    await auditLav(request.user?.id, request.ip, { op: 'get', id, nome: row.nome })
+    await auditLav(request.user?.id, clientIp(request), { op: 'get', id, nome: row.nome })
     return reply.send(row)
   })
 
@@ -434,7 +435,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const b = z.object({
       nome: z.string().trim().min(1).max(200),
       tipo: z.string().trim().max(10).optional(),
-      dati: z.record(z.unknown()),
+      dati: z.record(z.string(), z.unknown()),
     }).parse(request.body)
 
     if (await lavRepo.nomeEsiste(b.nome)) {
@@ -444,7 +445,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const row = await lavRepo.create({
       nome: b.nome, tipo: b.tipo ?? null, dati: b.dati, createdBy: request.user?.id ?? null,
     })
-    await auditLav(request.user?.id, request.ip, { op: 'create', id: row.id, nome: row.nome })
+    await auditLav(request.user?.id, clientIp(request), { op: 'create', id: row.id, nome: row.nome })
     return reply.code(201).send(row)
   })
 
@@ -454,7 +455,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const b = z.object({
       nome: z.string().trim().min(1).max(200).optional(),
       tipo: z.string().trim().max(10).nullable().optional(),
-      dati: z.record(z.unknown()).optional(),
+      dati: z.record(z.string(), z.unknown()).optional(),
     }).parse(request.body)
 
     if (b.nome && await lavRepo.nomeEsiste(b.nome, id)) {
@@ -464,7 +465,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const row = await lavRepo.update(id, b, request.user?.id ?? null)
     if (!row) return reply.code(404).send({ error: 'LAVORAZIONE_NON_TROVATA' })
 
-    await auditLav(request.user?.id, request.ip, { op: 'update', id, nome: row.nome })
+    await auditLav(request.user?.id, clientIp(request), { op: 'update', id, nome: row.nome })
     return reply.send(row)
   })
 
@@ -483,7 +484,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     // ha una vista vecchia e deve ricaricare, non insistere.
     if (!row) return reply.code(404).send({ error: 'LAVORAZIONE_NON_ARCHIVIABILE' })
 
-    await auditLav(request.user?.id, request.ip, {
+    await auditLav(request.user?.id, clientIp(request), {
       op: 'archivia', id, nome: row.nome, dataLiquidazione: b.dataLiquidazione,
     })
     return reply.send(row)
@@ -495,7 +496,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const row = await lavRepo.riapri(id, request.user?.id ?? null)
     if (!row) return reply.code(404).send({ error: 'LAVORAZIONE_NON_RIAPRIBILE' })
 
-    await auditLav(request.user?.id, request.ip, { op: 'riapri', id, nome: row.nome })
+    await auditLav(request.user?.id, clientIp(request), { op: 'riapri', id, nome: row.nome })
     return reply.send(row)
   })
 
@@ -506,7 +507,7 @@ export async function emolumentiRoutes(app: FastifyInstance): Promise<void> {
     const fatto = await lavRepo.remove(id)
     if (!fatto) return reply.code(404).send({ error: 'LAVORAZIONE_NON_ELIMINABILE' })
 
-    await auditLav(request.user?.id, request.ip, {
+    await auditLav(request.user?.id, clientIp(request), {
       op: 'delete', id, nome: esistente?.nome ?? null,
     })
     return reply.code(204).send()

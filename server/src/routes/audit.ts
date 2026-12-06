@@ -21,7 +21,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
       page:     z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(200).default(50),
       azione:   z.string().max(100).optional(),
-      userId:   z.string().uuid().optional(),
+      userId:   z.guid().optional(),
       search:   z.string().max(200).optional(),
       from:     z.string().max(40).optional(),
       to:       z.string().max(40).optional(),

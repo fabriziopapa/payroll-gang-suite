@@ -29,6 +29,7 @@ import {
   getLiquidatoDettaglio, CinecaApiError, CinecaNotConfiguredError,
 } from '../services/cinecaService.js'
 import { cinecaConfigured } from '../config/env.js'
+import { clientIp } from '../lib/clientIp.js'
 
 const MESI_IT = ['GENNAIO', 'FEBBRAIO', 'MARZO', 'APRILE', 'MAGGIO', 'GIUGNO',
   'LUGLIO', 'AGOSTO', 'SETTEMBRE', 'OTTOBRE', 'NOVEMBRE', 'DICEMBRE']
@@ -151,7 +152,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
     await audit.log({
       userId: req.user?.id, azione: 'CINECA_LIQUIDATO_LOOKUP',
       entita: 'certificato-da-liquidato', dettagli: { ...q },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
 
     let dettaglio
@@ -197,7 +198,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
   app.post('/', { preHandler: [app.authenticate] }, async (req, reply) => {
     const body = z.object({
       parsed:        cedolinoParsedSchema,
-      templateId:    z.string().uuid(),
+      templateId:    z.guid(),
       siglaOperatore: z.string().min(1).max(20),
       dirigente:     z.string().max(200).optional(),
       dataRilascio:  z.string().min(1).max(20),
@@ -254,7 +255,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
       userId: req.user?.id, azione: 'CERTIFICATO_CREATO',
       entita: 'certificato', entitaId: record.id,
       dettagli: { protocollo: record.protocollo, matricola: record.matricola },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
 
     return reply.code(201).send({
@@ -275,7 +276,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
 
   // ── GET /:id/docx — rigenera DOCX da datiJson ──────────────────────────
   app.get('/:id/docx', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const record = await repo.findById(id)
     if (!record) return reply.code(404).send({ error: 'CERTIFICATO_NON_TROVATO' })
     if (!record.templateId) return reply.code(409).send({ error: 'TEMPLATE_MANCANTE' })
@@ -300,7 +301,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
       userId: req.user?.id, azione: 'CERTIFICATO_SCARICATO',
       entita: 'certificato', entitaId: record.id,
       dettagli: { protocollo: record.protocollo },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
 
     return reply.send({ filename, base64: docx.toString('base64') })
@@ -312,7 +313,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
     if (req.headers['x-confirm-delete'] !== 'true') {
       return reply.code(400).send({ error: 'MISSING_CONFIRM_HEADER' })
     }
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const del = await repo.delete(id)
     if (!del) return reply.code(404).send({ error: 'CERTIFICATO_NON_TROVATO' })
 
@@ -320,7 +321,7 @@ export async function certificatiRoutes(app: FastifyInstance): Promise<void> {
       userId: req.user?.id, azione: 'CERTIFICATO_ELIMINATO',
       entita: 'certificato', entitaId: id,
       dettagli: { protocollo: del.protocollo, anno: del.anno },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
 
     return reply.code(204).send()

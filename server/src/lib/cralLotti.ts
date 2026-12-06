@@ -108,7 +108,7 @@ const dovutaDi = (q: Pick<QuotaArch, 'stato' | 'motivo'>): { stato: 'DOVUTA' | '
   const stato = q.stato ?? 'DOVUTA'
   return { stato, motivo: stato === 'DOVUTA' ? '' : (q.motivo ?? '') }
 }
-const UUID = z.string().uuid()
+const UUID = z.guid()
 export const eventoArch = iniziativaSchema.extend({
   id: UUID, archiviata: z.boolean(), archiviataDa: UTENTE, archiviataIl: TS,
   copiatoDa: UUID.nullable().optional(),

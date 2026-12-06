@@ -9,6 +9,7 @@ import { PgSettingsRepository } from '../db/repositories/PgSettingsRepository.js
 import { PgAuditRepository } from '../db/repositories/PgAuditRepository.js'
 import { setCinecaProxyMode } from '../services/cinecaService.js'
 import { cinecaProxyConfigured } from '../config/env.js'
+import { clientIp } from '../lib/clientIp.js'
 
 // SEC-H04: whitelist delle chiavi consentite in app_settings.
 // Chiavi scritte dal server (import): last_import_*
@@ -109,7 +110,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
 
   /** Aggiornamento batch: { chiave1: valore1, chiave2: valore2, … } */
   app.put('/', { preHandler: [app.authenticate, requireAdmin] }, async (req, reply) => {
-    const body = z.record(z.unknown()).parse(req.body)
+    const body = z.record(z.string(), z.unknown()).parse(req.body)
     for (const [chiave, valore] of Object.entries(body)) {
       // SEC-H04: rifiuta chiavi non in whitelist
       if (!ALLOWED_SETTINGS_KEYS.has(chiave)) {
@@ -117,14 +118,14 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       }
       const err = applyServerSideSetting(chiave, valore)
       if (err) return reply.status(400).send({ error: err })
-      await salva(chiave, valore, req.user!.id, req.ip)
+      await salva(chiave, valore, req.user!.id, clientIp(req))
     }
     await auditRepo.log({
       userId:   req.user!.id,
       azione:   'SETTINGS_UPDATED',
       entita:   'app_settings',
       dettagli: { chiavi: Object.keys(body) },
-      ip:       req.ip,
+      ip:       clientIp(req),
     })
     return reply.send(await repo.getAll())
   })
@@ -139,13 +140,13 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const { valore } = z.object({ valore: z.unknown() }).parse(req.body)
     const applyErr = applyServerSideSetting(chiave, valore)
     if (applyErr) return reply.status(400).send({ error: applyErr })
-    await salva(chiave, valore, req.user!.id, req.ip)
+    await salva(chiave, valore, req.user!.id, clientIp(req))
     await auditRepo.log({
       userId:   req.user!.id,
       azione:   'SETTINGS_UPDATED',
       entita:   'app_settings',
       entitaId: chiave,
-      ip:       req.ip,
+      ip:       clientIp(req),
     })
     return reply.send({ success: true })
   })

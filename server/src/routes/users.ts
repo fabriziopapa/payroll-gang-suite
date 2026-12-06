@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { requireAdmin } from '../middleware/authenticate.js'
 import { env } from '../config/env.js'
+import { clientIp } from '../lib/clientIp.js'
 
 export async function usersRoutes(app: FastifyInstance): Promise<void> {
 
@@ -31,7 +32,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: 'MISSING_CONFIRM_HEADER' })
     }
 
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
 
     // Impedisce l'auto-cancellazione
     if (id === request.user!.id) {
@@ -39,7 +40,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
     }
 
     try {
-      await app.authService.deleteUser(id, request.user!.id, request.ip)
+      await app.authService.deleteUser(id, request.user!.id, clientIp(request))
       return reply.code(204).send()
     } catch (err: any) {
       if (err.message === 'USER_NOT_FOUND') {
@@ -53,7 +54,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   // PUT /api/v1/users/:id/active — abilita / disabilita utente
   // ----------------------------------------------------------
   app.put('/:id/active', { preHandler }, async (request, reply) => {
-    const { id }    = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id }    = z.object({ id: z.guid() }).parse(request.params)
     const { active } = z.object({ active: z.boolean() }).parse(request.body)
 
     // Impedisce l'auto-disabilitazione
@@ -62,7 +63,7 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
     }
 
     try {
-      await app.authService.setUserActive(id, active, request.user!.id, request.ip)
+      await app.authService.setUserActive(id, active, request.user!.id, clientIp(request))
       return reply.send({ success: true })
     } catch (err: any) {
       if (err.message === 'USER_NOT_FOUND') {
@@ -77,11 +78,11 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   // Regole: non puoi cambiare il tuo ruolo; "admin" non è declassabile
   // ----------------------------------------------------------
   app.put('/:id/admin', { preHandler }, async (request, reply) => {
-    const { id }      = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id }      = z.object({ id: z.guid() }).parse(request.params)
     const { isAdmin } = z.object({ isAdmin: z.boolean() }).parse(request.body)
 
     try {
-      await app.authService.setUserAdmin(id, isAdmin, request.user!.id, request.ip)
+      await app.authService.setUserAdmin(id, isAdmin, request.user!.id, clientIp(request))
       return reply.send({ success: true })
     } catch (err: any) {
       switch (err.message) {
@@ -102,10 +103,10 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   // SEC-M01 FIX G: rimuove il lockout TOTP senza reimpostare la password
   // ----------------------------------------------------------
   app.post('/:id/unlock', { preHandler }, async (request, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
 
     try {
-      await app.authService.unlockUser(id, request.user!.id, request.ip)
+      await app.authService.unlockUser(id, request.user!.id, clientIp(request))
       return reply.send({ success: true })
     } catch (err: any) {
       if (err.message === 'USER_NOT_FOUND') {
@@ -120,10 +121,10 @@ export async function usersRoutes(app: FastifyInstance): Promise<void> {
   // Invia la nuova email all'utente se SMTP è configurato
   // ----------------------------------------------------------
   app.post('/:id/regen-qr', { preHandler }, async (request, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(request.params)
+    const { id } = z.object({ id: z.guid() }).parse(request.params)
 
     try {
-      const result = await app.authService.regenQr(id, request.user!.id, request.ip)
+      const result = await app.authService.regenQr(id, request.user!.id, clientIp(request))
 
       let emailSent = false
       if (app.mailer.isConfigured()) {

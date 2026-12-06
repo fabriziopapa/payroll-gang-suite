@@ -8,6 +8,7 @@ import { requireAdmin } from '../middleware/authenticate.js'
 import { PgAnagraficheRepository } from '../db/repositories/PgAnagraficheRepository.js'
 import { PgImportLogRepository } from '../db/repositories/PgImportLogRepository.js'
 import { importAnagrafiche, importAnagraficheXlsx } from '../services/importService.js'
+import { messaggioErrore } from '../lib/erroreDb.js'
 
 export async function anagraficheRoutes(app: FastifyInstance): Promise<void> {
 
@@ -132,7 +133,7 @@ export async function anagraficheRoutes(app: FastifyInstance): Promise<void> {
       result = await importAnagraficheXlsx(fileBuffer, repo, dataAgg)
     } catch (err: any) {
       // Aggiorna log con errore
-      await logRepo.fail(importId, err.message ?? 'Errore sconosciuto')
+      await logRepo.fail(importId, messaggioErrore(err))
       if (err.message?.startsWith('FILE_TOO_MANY_ROWS') || err.message?.startsWith('XLSX_EMPTY')) {
         return reply.status(413).send({ error: err.message })
       }

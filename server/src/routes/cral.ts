@@ -76,6 +76,7 @@ import { PgAnagraficheRepository } from '../db/repositories/PgAnagraficheReposit
 import { RubricaNonRaggiungibile, rubricaAteneo, statoCertificati } from '../services/rubrica/rubricaAteneo.js'
 import { trovaInRubrica, type EsitoRubrica } from '../services/rubrica/trova.js'
 import { ID_ESIGENZE, ID_ORIGINI, contattabile, perWhatsapp, type PatchAlimentari, type PatchContatti } from '../lib/cralContatti.js'
+import { clientIp } from '../lib/clientIp.js'
 
 const VERSIONE = (() => {
   try { return String(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version ?? '') } catch { return '' }
@@ -87,7 +88,7 @@ const MAX_BYTE_ARCHIVIO = 40 * 1024 * 1024
 const ID_PERSONA = z.string().regex(/^([0-9]{1,10}|EXT-[0-9]{4,6}|FAM-[0-9]{4,6})$/)
 const ID_SEDE    = z.string().regex(/^[A-Z0-9]{1,12}$/)
 const ID_TIPO    = z.string().regex(/^[A-Z0-9]{1,10}$/)
-const UUID       = z.string().uuid()
+const UUID       = z.guid()
 const DATA       = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const MATRICOLA  = z.string().regex(/^\d{1,10}$/)
 const TESSERA    = z.string().trim().max(30).regex(/^[A-Za-z0-9 ._/-]*$/)
@@ -127,7 +128,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
 
   // Audit NON best-effort: se non si registra, l'operazione risponde errore.
   async function audit(request: FastifyRequest, azione: string, entitaId: string | undefined, dettagli: Record<string, unknown>) {
-    await auditRepo.log({ userId: request.user?.id, azione, entita: 'cral', entitaId, dettagli, ip: request.ip })
+    await auditRepo.log({ userId: request.user?.id, azione, entita: 'cral', entitaId, dettagli, ip: clientIp(request) })
   }
   const errore = (reply: FastifyReply, e: CralErrore) => reply.code(STATO_HTTP[e]).send({ error: e })
 

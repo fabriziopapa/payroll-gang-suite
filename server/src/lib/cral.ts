@@ -277,7 +277,7 @@ export const statoEventoSchema = z.object({
 // ── Copia di un evento (26.11.23) ────────────────────────────
 /** L'evento nuovo, i partecipanti da caricare e le scelte da riportare. */
 export const copiaEventoSchema = z.object({
-  da: z.string().uuid(),
+  da: z.guid(),
   evento: iniziativaSchema,
   partecipanti: z.array(z.string().regex(/^([0-9]{1,10}|EXT-[0-9]{4,6}|FAM-[0-9]{4,6})$/)).max(20_000).default([]),
   // 26.11.23.1: per ogni persona la scelta, la sede di consegna o tutte e due

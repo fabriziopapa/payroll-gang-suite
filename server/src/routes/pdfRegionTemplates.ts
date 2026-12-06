@@ -20,6 +20,7 @@ import { extractRegions } from '../services/pdfRegion/extractor.js'
 import { adaptToParsed } from '../services/pdfRegion/adapter.js'
 import type { PdfRegionTemplateRow } from '../db/IRepository.js'
 import type { PageGeometry, ParteTemplate } from '../services/pdfRegion/types.js'
+import { clientIp } from '../lib/clientIp.js'
 
 const MAX_PDF_BYTES = 8 * 1024 * 1024
 
@@ -48,7 +49,7 @@ const pageGeometrySchema = z.object({
 
 const parteAnagraficaSchema = z.object({
   kind:    z.literal('anagrafica'),
-  id:      z.string().uuid(),
+  id:      z.guid(),
   label:   z.string().min(1).max(100),
   ruolo:   z.enum([
     'matricola', 'cognome_nome', 'periodo_retribuzione',
@@ -61,7 +62,7 @@ const parteAnagraficaSchema = z.object({
 
 const parteVoceSchema = z.object({
   kind:               z.literal('voce'),
-  id:                 z.string().uuid(),
+  id:                 z.guid(),
   label:              z.string().min(1).max(100),
   regioneDescrizione: regionRectSchema,
   regioneImporto:     regionRectSchema,
@@ -80,7 +81,7 @@ const templateBodySchema = z.object({
   nota:                  z.string().max(2000).nullable().optional(),  // client (PdfRegionTemplateBody) invia sempre string|null, mai omesso
   pageGeometry:          z.array(pageGeometrySchema).min(1).max(40),   // mirror MAX_PAGES cedolino
   parti:                 z.array(parteTemplateSchema).min(1).max(60),  // tetto operativo ragionevole
-  certificatoTemplateId: z.string().uuid(),
+  certificatoTemplateId: z.guid(),
 })
 
 // Audit Gate4 M2: cap esplicito a livello schema, non solo route-level `bodyLimit`
@@ -125,7 +126,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
 
   // ── GET /:id ─────────────────────────────────────────────────────────
   app.get('/:id', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const row = await repo.findById(id)
     if (!row) return reply.code(404).send({ error: 'TEMPLATE_NON_TROVATO' })
     return reply.send(toApi(row))
@@ -152,14 +153,14 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
       userId: req.user?.id, azione: 'PDF_REGION_TEMPLATE_CREATO',
       entita: 'templato_pdf_region', entitaId: row.id,
       dettagli: { nome: row.nome, templateFamilyId: row.templateFamilyId, versione: row.versione },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
     return reply.code(201).send(toApi(row))
   })
 
   // ── PUT /:id — nuova versione (admin, sostituzione completa: mai patch parziale) ──
   app.put('/:id', { preHandler: [app.authenticate, requireAdmin] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const body = templateBodySchema.parse(req.body)
 
     const prec = await repo.findById(id)
@@ -187,7 +188,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
         nome: row.nome, templateFamilyId: row.templateFamilyId,
         versione: row.versione, precedenteId: id,
       },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
     return reply.code(201).send(toApi(row))
   })
@@ -197,7 +198,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
     if (req.headers['x-confirm-delete'] !== 'true') {
       return reply.code(400).send({ error: 'MISSING_CONFIRM_HEADER' })
     }
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const row = await repo.findById(id)
     if (!row) return reply.code(404).send({ error: 'TEMPLATE_NON_TROVATO' })
 
@@ -206,7 +207,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
       userId: req.user?.id, azione: 'PDF_REGION_TEMPLATE_ELIMINATO',
       entita: 'templato_pdf_region', entitaId: id,
       dettagli: { nome: row.nome, templateFamilyId: row.templateFamilyId, versione: row.versione },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
     return reply.code(204).send()
   })
@@ -219,7 +220,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
     preHandler: [app.authenticate],
     bodyLimit: 12 * 1024 * 1024, // base64 gonfia ~33% — mirror /certificati/parse
   }, async (req, reply) => {
-    const { id }  = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id }  = z.object({ id: z.guid() }).parse(req.params)
     const { pdf } = extractBodySchema.parse(req.body)
 
     const row = await repo.findById(id)
@@ -253,7 +254,7 @@ export async function pdfRegionTemplatesRoutes(app: FastifyInstance): Promise<vo
         matricola: result.parsed.anagrafica.matricola,
         warnings: result.warnings.length, errors: result.errors.length,
       },
-      ip: req.ip, userAgent: req.headers['user-agent'],
+      ip: clientIp(req), userAgent: req.headers['user-agent'],
     })
 
     return reply.send(result)

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { PgBozzeRepository } from '../db/repositories/PgBozzeRepository.js'
 import { PgAuditRepository } from '../db/repositories/PgAuditRepository.js'
 import { BozzaDatiSchema } from '../schemas/bozzaDati.js'
+import { clientIp } from '../lib/clientIp.js'
 // BozzaSummaryRow is used by the list endpoint — no dati JSONB (FIX H-1)
 
 export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
@@ -71,7 +72,7 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
 
   // GET /:id — admin può accedere a qualsiasi bozza; utente solo la propria
   app.get('/:id', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const bozza  = await requireOwner(id, req.user!.id, req.user!.isAdmin, reply)
     if (!bozza) return
     return reply.send(bozza)
@@ -85,13 +86,13 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
     })
     const body  = schema.parse(req.body)
     const bozza = await repo.create({ nome: body.nome, protocolloDisplay: body.protocolloDisplay, dati: body.dati, createdBy: req.user!.id })
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_CREATA', entita: 'bozze', entitaId: bozza.id, dettagli: { nome: bozza.nome }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_CREATA', entita: 'bozze', entitaId: bozza.id, dettagli: { nome: bozza.nome }, ip: clientIp(req) })
     return reply.code(201).send(bozza)
   })
 
   // PUT /:id — admin può modificare qualsiasi bozza
   app.put('/:id', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const schema = z.object({
       nome:              z.string().min(1).max(200).optional(),
       protocolloDisplay: z.string().optional(),
@@ -100,7 +101,7 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
     const existing = await requireOwner(id, req.user!.id, req.user!.isAdmin, reply)
     if (!existing) return
     const bozza = await repo.update(id, schema.parse(req.body), req.user!.id)
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_MODIFICATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_MODIFICATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: clientIp(req) })
     return reply.send(bozza)
   })
 
@@ -116,18 +117,18 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
 
   // archive/restore — admin può gestire qualsiasi bozza
   app.post('/:id/archive', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const info = LiquidazioneInfoSchema.parse(req.body ?? {})
     const existing = await requireOwner(id, req.user!.id, req.user!.isAdmin, reply)
     if (!existing) return
     const bozza = await repo.archive(id, info, req.user!.id)
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_ARCHIVIATA', entita: 'bozze', entitaId: id, dettagli: { dataLiquidazione: info.dataLiquidazione, idLiquidazioneCsa: info.idLiquidazioneCsa }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_ARCHIVIATA', entita: 'bozze', entitaId: id, dettagli: { dataLiquidazione: info.dataLiquidazione, idLiquidazioneCsa: info.idLiquidazioneCsa }, ip: clientIp(req) })
     return reply.send(bozza)
   })
 
   // PATCH dati liquidazione su bozza GIÀ archiviata (ID CSA aggiunto in seguito)
   app.patch('/:id/liquidazione-info', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const info = LiquidazioneInfoSchema.parse(req.body ?? {})
     const existing = await requireOwner(id, req.user!.id, req.user!.isAdmin, reply)
     if (!existing) return
@@ -135,16 +136,16 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: 'NOT_ARCHIVED' })
     }
     const bozza = await repo.updateLiquidazioneInfo(id, info, req.user!.id)
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_LIQUIDAZIONE_INFO', entita: 'bozze', entitaId: id, dettagli: { dataLiquidazione: info.dataLiquidazione, idLiquidazioneCsa: info.idLiquidazioneCsa }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_LIQUIDAZIONE_INFO', entita: 'bozze', entitaId: id, dettagli: { dataLiquidazione: info.dataLiquidazione, idLiquidazioneCsa: info.idLiquidazioneCsa }, ip: clientIp(req) })
     return reply.send(bozza)
   })
 
   app.post('/:id/restore', { preHandler: [app.authenticate] }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const existing = await requireOwner(id, req.user!.id, req.user!.isAdmin, reply)
     if (!existing) return
     const bozza = await repo.restore(id, req.user!.id)
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_RIPRISTINATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_RIPRISTINATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: clientIp(req) })
     return reply.send(bozza)
   })
 
@@ -154,14 +155,14 @@ export async function bozzeRoutes(app: FastifyInstance): Promise<void> {
     if (req.headers['x-confirm-delete'] !== 'true') {
       return reply.code(400).send({ error: 'MISSING_CONFIRM_HEADER' })
     }
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params)
+    const { id } = z.object({ id: z.guid() }).parse(req.params)
     const bozza  = await repo.findById(id)
     if (!bozza) return reply.code(404).send({ error: 'NOT_FOUND' })
     if (bozza.createdBy !== req.user!.id) {
       return reply.code(403).send({ error: 'CANNOT_DELETE_OTHERS_BOZZA' })
     }
     await repo.delete(id)
-    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_ELIMINATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: req.ip })
+    await auditRepo.log({ userId: req.user!.id, azione: 'BOZZA_ELIMINATA', entita: 'bozze', entitaId: id, dettagli: { nome: bozza.nome }, ip: clientIp(req) })
     return reply.code(204).send()
   })
 }

@@ -14,6 +14,8 @@ import { verifyTurnstile } from '../lib/turnstile.js'
 // MailerService è accessibile tramite app.mailer (decorato in app.ts)
 
 const REFRESH_COOKIE = 'pgs_refresh'
+/** Codici d'errore di AuthService.refresh che il client puo' ricevere. */
+const CODICI_REFRESH = new Set(['INVALID_REFRESH_TOKEN', 'TOKEN_THEFT_SUSPECTED', 'USER_INACTIVE'])
 
 const COOKIE_OPTS = {
   httpOnly:  true,
@@ -204,7 +206,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       )
     } catch (err: any) {
       reply.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' })
-      return reply.code(401).send({ error: err.message ?? 'REFRESH_FAILED' })
+      // SEC (audit 2026-12-06): al client solo i codici previsti. Un errore
+      // imprevisto (es. del database) con drizzle-orm 0.45 ha nel messaggio la
+      // query e i suoi valori, e si provoca anche senza login (un cookie con
+      // %00): va nel log, ripulito da perLog, non nella risposta.
+      const codice = CODICI_REFRESH.has(err?.message) ? err.message as string : 'REFRESH_FAILED'
+      if (codice === 'REFRESH_FAILED') request.log.error({ err }, 'Refresh: errore imprevisto')
+      return reply.code(401).send({ error: codice })
     }
 
     reply.setCookie(REFRESH_COOKIE, tokens.newRefreshToken, COOKIE_OPTS)

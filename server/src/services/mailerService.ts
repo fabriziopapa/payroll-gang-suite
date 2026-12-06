@@ -10,7 +10,7 @@
 //   From : deve essere sul dominio allineato a SPF/DKIM per il DMARC
 // ============================================================
 
-import nodemailer from 'nodemailer'
+import nodemailer, { type Transporter } from 'nodemailer'
 import { randomBytes } from 'node:crypto'
 import { env } from '../config/env.js'
 import { type Ambiente, prefissoOggetto, avvisoEmail } from '../lib/ambiente.js'
@@ -46,7 +46,7 @@ interface MailerConfig {
 // ── Service ───────────────────────────────────────────────────
 
 export class MailerService {
-  private readonly transporter: nodemailer.Transporter | null
+  private readonly transporter: Transporter | null
   private readonly from: string
   private readonly domain: string
   private readonly prefisso: string

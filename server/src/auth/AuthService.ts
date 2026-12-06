@@ -8,6 +8,7 @@ import argon2 from 'argon2'
 import { randomBytes, createHash, randomUUID } from 'node:crypto'
 import { jwtKeys, env, REFRESH_TOKEN_MS } from '../config/env.js'
 import type { IAuthModule } from './IAuthModule.js'
+import { esitoRiuso } from '../lib/refreshRiuso.js'
 import type {
   IUsersRepository,
   IAuditRepository,
@@ -233,7 +234,10 @@ export class AuthService {
     // (il repository filtra già i token revocati e scaduti)
     const matchedToken = await this.refreshTokensRepo.findActiveBySelector(tokenSelector, new Date())
 
-    if (!matchedToken) throw new Error('INVALID_REFRESH_TOKEN')
+    if (!matchedToken) {
+      await this.#rilevaRiuso(tokenSelector, rawToken, userAgent, ip)
+      throw new Error('INVALID_REFRESH_TOKEN')
+    }
 
     // Verifica Argon2 su UN solo record — non più O(n)
     if (!(await argon2.verify(matchedToken.tokenHash, rawToken))) {
@@ -381,6 +385,25 @@ export class AuthService {
     await this.refreshTokensRepo.create({ userId, tokenHash, tokenSelector, fingerprint, expiresAt })
 
     return rawToken
+  }
+
+  // SEC (audit 2026-12-06): riuso di un refresh token gia' ruotato.
+  // Se il token presentato non e' attivo ma esiste, e' autentico (Argon2) ed
+  // e' stato revocato oltre la tolleranza multi-scheda, una copia del token e'
+  // in mano a qualcun altro: si revocano TUTTE le sessioni dell'utente.
+  // La verifica Argon2 impedisce che un selector indovinato basti a far
+  // scattare la revoca (logout forzato di un altro utente).
+  async #rilevaRiuso(tokenSelector: string, rawToken: string, userAgent: string, ip: string): Promise<void> {
+    const precedente = await this.refreshTokensRepo.findBySelector(tokenSelector)
+    if (!precedente || esitoRiuso(precedente, new Date()) !== 'riuso') return
+    if (!(await argon2.verify(precedente.tokenHash, rawToken))) return
+
+    await this.refreshTokensRepo.revokeAllForUser(precedente.userId, new Date())
+    await this.auditRepo.log({
+      userId: precedente.userId,
+      azione: 'REFRESH_TOKEN_REUSE_DETECTED',
+      ip, userAgent,
+    })
   }
 
   // SEC-H03: fingerprint basato solo su User-Agent — IP escluso.

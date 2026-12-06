@@ -46,7 +46,7 @@ const VERSIONE = (() => {
 })()
 const ambienteDi = (r: FastifyRequest) => (process.env['PGS_AMBIENTE']?.trim() || r.hostname || 'PGS').slice(0, 80)
 
-const UUID = z.string().uuid()
+const UUID = z.guid()
 const PARTI_CRAL = z.array(z.enum(SEZIONI)).min(1).max(5)
 const DURATA_MS = 15 * 60 * 1000
 const MAX_CARICAMENTI = 3

@@ -57,6 +57,11 @@ function attesaScaduta(err: unknown): boolean {
   const c = e?.code ?? e?.cause?.code
   return c === '55P03' || c === '57014'
 }
+/** SQLSTATE di un errore del database: da drizzle-orm 0.44 sta in `cause`. */
+function codiceDb(err: unknown): string | undefined {
+  const e = err as { code?: string; cause?: { code?: string } } | null
+  return e?.code ?? e?.cause?.code
+}
 
 interface CtxApplica {
   userId: string | null; ambiente: string; origine: CralOrigineLotto
@@ -1148,7 +1153,7 @@ export class PgCralRepository implements ICralRepository {
       } catch (e) {
         // un'attesa scaduta non e' un difetto della variazione: ferma tutto
         if (attesaScaduta(e)) throw e
-        nota = e instanceof Salta ? e.message : e instanceof Annulla ? e.codice : violazioneUnica(e) ? 'valore già usato (tessera o matricola)' : `errore del database${(e as { code?: string })?.code ? ` (${(e as { code?: string }).code})` : ''}`
+        nota = e instanceof Salta ? e.message : e instanceof Annulla ? e.codice : violazioneUnica(e) ? 'valore già usato (tessera o matricola)' : `errore del database${codiceDb(e) ? ` (${codiceDb(e)})` : ''}`
       }
       await tx.update(schema.cralLottiVariazioni).set({ esito: ok ? 'APPLICATA' : 'ERRORE', nota: nota.slice(0, 300) }).where(eq(schema.cralLottiVariazioni.id, v.id))
       if (ok) esito.applicate++; else esito.errori++

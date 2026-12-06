@@ -1,6 +1,6 @@
 {
   "name": "@payroll-gang/client",
-  "version": "26.12.05.2",
+  "version": "26.12.06.S",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,7 @@
   "dependencies": {
     "html2canvas": "^1.4.1",
     "immer": "^10.1.1",
-    "jspdf": "^2.5.2",
+    "jspdf": "^4.2.1",
     "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

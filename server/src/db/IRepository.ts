@@ -522,9 +522,17 @@ export interface IRefreshTokensRepository {
    * non revocati (revoked_at IS NULL) e non scaduti (expires_at > now).
    */
   findActiveBySelector(selector: string, now: Date): Promise<RefreshTokenRow | null>
+  /**
+   * Lookup per selector SENZA filtri (anche revocati e scaduti).
+   * Serve solo a rilevare il riuso di un token gia' ruotato (lib/refreshRiuso.ts).
+   */
+  findBySelector(selector: string): Promise<RefreshTokenRow | null>
   /** Revoca puntuale (rotazione o logout). */
   revokeById(id: number, now: Date): Promise<void>
-  /** Revoca massiva per utente (sospetto furto token). */
+  /**
+   * Revoca massiva per utente (sospetto furto token): CANCELLA le righe, cosi'
+   * un token revocato in massa non viene poi scambiato per un riuso.
+   */
   revokeAllForUser(userId: string, now: Date): Promise<void>
 }
 

@@ -14,6 +14,7 @@ import {
 } from '../services/cinecaService.js'
 import { ricostruisciInviiPGS, riconcilia } from '../services/verificaLiquidato/riconciliazione.js'
 import type { RigaPGS } from '../services/verificaLiquidato/types.js'
+import { clientIp } from '../lib/clientIp.js'
 
 const periodo = {
   anno:      z.string().regex(/^\d{4}$/),
@@ -52,7 +53,7 @@ export async function verificaLiquidatoRoutes(app: FastifyInstance): Promise<voi
   // GET /dettaglio?anno&mese&matricola → { dettaglio grezzo, ricostruzione invii PGS }
   app.get('/dettaglio', pii, async (request, reply) => {
     const q = z.object(periodo).parse(request.query)
-    await audit(request.user?.id, request.ip, { endpoint: 'dettaglio', ...q })
+    await audit(request.user?.id, clientIp(request), { endpoint: 'dettaglio', ...q })
     try {
       const dettaglio = await getLiquidatoDettaglio(q)
       return reply.send({ ...q, dettaglio, ricostruzione: ricostruisciInviiPGS(dettaglio) })
@@ -64,7 +65,7 @@ export async function verificaLiquidatoRoutes(app: FastifyInstance): Promise<voi
   // POST /riconcilia { anno, mese, matricola, righePGS[] } → risultato riconciliazione
   app.post('/riconcilia', pii, async (request, reply) => {
     const b = z.object({ ...periodo, righePGS: z.array(rigaPGSSchema).max(5000) }).parse(request.body)
-    await audit(request.user?.id, request.ip, {
+    await audit(request.user?.id, clientIp(request), {
       endpoint: 'riconcilia', anno: b.anno, mese: b.mese, matricola: b.matricola, nRighePGS: b.righePGS.length,
     })
     try {
