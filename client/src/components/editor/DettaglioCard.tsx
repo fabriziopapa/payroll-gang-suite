@@ -7,7 +7,8 @@ import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useStore } from '../../store/useStore'
 import { showToast } from '../ToastManager'
 import { ConfirmDialog } from '../ConfirmDialog'
-import { calcolaImportoCSV, formatEur, finRapWarn, buildCsvRows, serializeCsv, downloadCsv, isImportoAttivo, isPartiAttivo, separatoreDecimale } from '../../utils/biz'
+import { calcolaImportoCSV, formatEur, finRapWarn, isImportoAttivo, isPartiAttivo } from '../../utils/biz'
+import { idProvvedimentoMancante } from '../../utils/provvedimento'
 import type { DettaglioLiquidazione, Nominativo, VoceConfig } from '../../types'
 import { SortableTh, compareNomBy, normalizeSearch, type SortCol } from '../../utils/sorting'
 import { anagraficheApi, cinecaApi, type RuoloAtApiResult } from '../../api/endpoints'
@@ -23,6 +24,10 @@ interface Props {
   dettaglio:        DettaglioLiquidazione
   voceConfig?:      VoceConfig
   onEdit:           () => void
+  /** 26.12.12: form del gruppo sulla scheda Provvedimento, cursore sull'ID */
+  onEditProvvedimento: () => void
+  /** 26.12.12: file HR del solo gruppo, col controllo dell'ID (EditorPage) */
+  onScaricaCsv:     () => void
   onAddNominativo:  () => void
   /**
    * Collasso CONTROLLATO dal padre (EditorPage), come in ViewerPage: serve
@@ -33,7 +38,7 @@ interface Props {
 }
 
 export default function DettaglioCard({
-  dettaglio, voceConfig, onEdit, onAddNominativo, collapsed, onSetCollapsed,
+  dettaglio, voceConfig, onEdit, onEditProvvedimento, onScaricaCsv, onAddNominativo, collapsed, onSetCollapsed,
 }: Props) {
   const {
     nominativi, removeDettaglio, removeNominativo, addDettaglio,
@@ -357,10 +362,9 @@ export default function DettaglioCard({
   }
 
   // ── Scarica CSV HR del solo gruppo selezionato ──
+  // 26.12.12: il file lo crea EditorPage, che prima controlla l'ID provvedimento.
   function handleDownloadCsvGruppo() {
-    const rows = buildCsvRows([dettaglio], noms, settings.coefficienti, settings.coefficientiContoTerzi)
-    const slug = (dettaglio.nomeDescrittivo || 'gruppo').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)
-    downloadCsv(serializeCsv(rows, separatoreDecimale(settings)), `liquidazione_${slug}.csv`)
+    onScaricaCsv()
   }
 
   // Ref per tenere la coda disambiguation in attesa (aperta dopo conflitti)
@@ -471,6 +475,18 @@ export default function DettaglioCard({
               >
                 mod. {dettaglio.modifiedBy}
               </span>
+            )}
+            {/* 26.12.12: numero o data del provvedimento senza ID → il file HR non si fa */}
+            {noms.length > 0 && idProvvedimentoMancante(dettaglio) && (
+              <button
+                type="button"
+                onClick={e => { e.stopPropagation(); onEditProvvedimento() }}
+                title="Il gruppo ha numero o data del provvedimento ma non l'ID: nel file HR passa solo l'ID, da creare in CSA. Clicca per inserirlo."
+                className="text-xs px-1.5 py-0.5 rounded-full bg-amber-900/40 border border-amber-700/70 text-amber-300
+                           hover:bg-amber-900/70 transition"
+              >
+                ID provv. mancante
+              </button>
             )}
             {/* ⚠ Anagrafiche potenzialmente non aggiornate */}
             {dettaglio.anagraficheOutdated && (

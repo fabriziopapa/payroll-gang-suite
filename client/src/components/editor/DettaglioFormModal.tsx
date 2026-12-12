@@ -9,7 +9,7 @@ import { useState, useEffect, useMemo, useRef, useId, cloneElement, isValidEleme
 import { useStore } from '../../store/useStore'
 import { lastDayOfMonth } from '../../utils/biz'
 import {
-  normalizeProvvedimentoSalvataggio, conservaEstremi, hasValoreProv, provvedimentoMode,
+  normalizeProvvedimentoSalvataggio, hasValoreProv, idProvvedimentoRichiesto,
   padIdentificativoProvvedimento, TIPO_PROVVEDIMENTO_DEFAULT,
 } from '../../utils/provvedimento'
 import { DEFAULT_CSV_PARAMS } from '../../constants/csvDefaults'
@@ -18,14 +18,18 @@ import { showToast } from '../ToastManager'
 import { useModalKeyboard } from '../../hooks/useFocusTrap'
 import type { DettaglioLiquidazione, VoceConfig } from '../../types'
 
+type Tab = 'base' | 'provvedimento' | 'avanzato'
+
 interface Props {
   existing?: DettaglioLiquidazione
   onClose:   () => void
+  /** 26.12.12: scheda di apertura (dalla finestra dell'ID provvedimento) */
+  initialTab?: Tab
+  /** 26.12.12: cursore subito nel campo ID provvedimento */
+  focusIdProvvedimento?: boolean
 }
 
-type Tab = 'base' | 'provvedimento' | 'avanzato'
-
-export default function DettaglioFormModal({ existing, onClose }: Props) {
+export default function DettaglioFormModal({ existing, onClose, initialTab, focusIdProvvedimento }: Props) {
   const {
     addDettaglio, updateDettaglio, settings,
     voci, setVoci,
@@ -40,7 +44,7 @@ export default function DettaglioFormModal({ existing, onClose }: Props) {
   const tags = (settings?.tags ?? []).map(t => t.prefisso)
 
   // ── Stato form ────────────────────────────────────────────
-  const [tab, setTab]                               = useState<Tab>('base')
+  const [tab, setTab]                               = useState<Tab>(initialTab ?? 'base')
   const [nomeDescrittivo, setNomeDescrittivo]       = useState(existing?.nomeDescrittivo ?? '')
   const [voce, setVoce]                             = useState(existing?.voce ?? '')
   const [capitolo, setCapitolo]                     = useState(existing?.capitolo ?? '')
@@ -61,11 +65,11 @@ export default function DettaglioFormModal({ existing, onClose }: Props) {
   }
   const [scorporoMode, setScorporoMode] = useState<ScorporoMode>(initScorporoMode)
   const [riferimento, setRiferimento]               = useState(existing?.riferimentoCedolino ?? '')
-  // Provvedimento: nel CSV identificativo XOR estremi. Con il flag
-  // "conserva" (default ON) il gruppo tiene entrambi i blocchi; senza, solo
-  // quello attivo. I placeholder storici "000000000"/"000" valgono vuoto.
-  const [conservaProv, setConservaProv]             = useState(conservaEstremi(existing ?? {}))
-  const provInit = normalizeProvvedimentoSalvataggio(existing ?? {}, conservaEstremi(existing ?? {}))
+  // Provvedimento (26.12.12): il gruppo conserva sempre ID e tipo/numero/data
+  // (servono alla comunicazione PDF); nel file HR passa solo l'ID, obbligatorio
+  // se ci sono numero o data. I placeholder storici "000000000"/"000" valgono vuoto.
+  const provInit = normalizeProvvedimentoSalvataggio(existing ?? {}, true)
+  const idProvRef = useRef<HTMLInputElement>(null)
   const [idProv, setIdProv]                         = useState(provInit.identificativoProvvedimento)
   const [tipoProv, setTipoProv]                     = useState(provInit.tipoProvvedimento)
   const [numProv, setNumProv]                       = useState(provInit.numeroProvvedimento)
@@ -79,52 +83,39 @@ export default function DettaglioFormModal({ existing, onClose }: Props) {
   const [centroCosto, setCentroCosto]               = useState(existing?.centroCosto ?? '')
   const [note, setNote]                             = useState(existing?.note ?? '')
 
-  // ── Provvedimento: mutua esclusione ID ↔ (tipo/numero/data) ─
+  // ── Provvedimento (26.12.12) ─────────────────────────────
   // Il tipo si precompila dal default in Impostazioni; "000" era il
   // placeholder storico e vale come non impostato → si usa 029.
   const tipoProvDefault = hasValoreProv(csv.tipoProvvedimento)
     ? csv.tipoProvvedimento
     : TIPO_PROVVEDIMENTO_DEFAULT
 
-  const provMode = provvedimentoMode({
+  const provFields = {
     identificativoProvvedimento: idProv,
     tipoProvvedimento:           tipoProv,
     numeroProvvedimento:         numProv,
     dataProvvedimento:           dataProv,
-  })
-  const estremiCompilati = hasValoreProv(tipoProv) || numProv.trim() !== '' || dataProv.trim() !== ''
-  // Con il flag attivo i due blocchi convivono e nessuno si disabilita
-  const idProvDisabled  = !conservaProv && provMode === 'estremi'
-  const estremiDisabled = !conservaProv && provMode === 'identificativo'
+  }
+  const idRichiesto = idProvvedimentoRichiesto(provFields)
+  const idPresente  = hasValoreProv(idProv)
+  const idMancante  = idRichiesto && !idPresente
 
   function handleIdProvChange(raw: string) {
-    const v = raw.replace(/\D/g, '').slice(0, 9)
-    setIdProv(v)
-    // senza il flag, valorizzando l'ID si azzerano gli estremi (e viceversa)
-    if (!conservaProv && hasValoreProv(v)) { setTipoProv(''); setNumProv(''); setDataProv('') }
-  }
-  function handleTipoProvChange(v: string) {
-    setTipoProv(v)
-    if (!conservaProv && hasValoreProv(v)) setIdProv('')
+    setIdProv(raw.replace(/\D/g, '').slice(0, 9))
   }
   function handleNumProvChange(v: string) {
     setNumProv(v)
-    if (v.trim() !== '') {
-      if (!conservaProv) setIdProv('')
-      // il tipo si precompila appena si inserisce il numero
-      if (!hasValoreProv(tipoProv)) setTipoProv(tipoProvDefault)
+    // il tipo si precompila appena si inserisce il numero
+    if (v.trim() !== '' && !hasValoreProv(tipoProv)) setTipoProv(tipoProvDefault)
+  }
+
+  // Aperta dalla finestra dell'ID provvedimento: cursore subito sull'ID
+  useEffect(() => {
+    if (focusIdProvvedimento && tab === 'provvedimento') {
+      const t = setTimeout(() => idProvRef.current?.focus(), 0)
+      return () => clearTimeout(t)
     }
-  }
-  function handleDataProvChange(v: string) {
-    setDataProv(v)
-    if (!conservaProv && v.trim() !== '') setIdProv('')
-  }
-  function handleConservaProvChange(next: boolean) {
-    setConservaProv(next)
-    // spegnendo il flag con entrambi i blocchi compilati vince l'ID, come nel
-    // CSV: gli estremi si svuotano subito, cosi' si vede cosa verra' salvato
-    if (!next && hasValoreProv(idProv)) { setTipoProv(''); setNumProv(''); setDataProv('') }
-  }
+  }, [focusIdProvvedimento, tab])
 
   // ── Validazione campi obbligatori (tab Principale) ────────
   type FieldErrors = Partial<Record<'nomeDescrittivo' | 'competenza' | 'dataCompetenzaVoce' | 'riferimento', string>>
@@ -329,15 +320,11 @@ export default function DettaglioFormModal({ existing, onClose }: Props) {
       flagScorporo:                scorporoMode !== 'none',
       tipoScorporo:                scorporoMode === 'contoterzi' ? 'contoterzi' : scorporoMode === 'standard' ? 'standard' : undefined,
       riferimentoCedolino:         riferimento,
-      // Con il flag si salvano entrambi i blocchi, senza solo quello attivo.
-      // Il CSV resta esclusivo in ogni caso (buildCsvRows).
-      ...normalizeProvvedimentoSalvataggio({
-        identificativoProvvedimento: idProv,
-        tipoProvvedimento:           tipoProv,
-        numeroProvvedimento:         numProv,
-        dataProvvedimento:           dataProv,
-      }, conservaProv),
-      conservaEstremiProvvedimento: conservaProv,
+      // 26.12.12: si conservano sempre ID e tipo/numero/data; nel file HR
+      // passa solo l'ID (buildCsvRows). Il gruppo si salva anche senza ID:
+      // e' il file HR a fermarsi se ci sono numero o data.
+      ...normalizeProvvedimentoSalvataggio(provFields, true),
+      conservaEstremiProvvedimento: true,
       aliquota:                    parseFloat(aliquota) || 0,
       parti:                       parseFloat(parti) || 0,
       flagImporto,
@@ -683,70 +670,68 @@ export default function DettaglioFormModal({ existing, onClose }: Props) {
               </>
             )}
 
-            {/* ── TAB PROVVEDIMENTO ──────────────────────────── */}
+            {/* ── TAB PROVVEDIMENTO (26.12.12) ──────────────── */}
             {tab === 'provvedimento' && (
               <>
-                <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-3">
-                  <ValoreToggle
-                    label="Conserva numero e data insieme all'ID"
-                    hint="Nel CSV HR va solo l'ID a 9 cifre; numero e data restano per la comunicazione PDF."
-                    checked={conservaProv}
-                    onChange={handleConservaProvChange}
-                  />
-                </div>
-
-                {!conservaProv && (
-                  <p className="text-xs text-slate-400 rounded-lg border border-slate-700 bg-slate-800/50 px-3 py-2 leading-relaxed">
-                    I due blocchi sono <strong className="text-slate-200">alternativi</strong>: compila
-                    l&apos;<strong className="text-slate-200">ID Provvedimento</strong> oppure
-                    <strong className="text-slate-200"> Tipo + Numero + Data</strong>.
-                    Nel CSV HR viene esportato solo il blocco compilato; per passare all&apos;altro
-                    svuota il campo valorizzato.
-                  </p>
-                )}
+                <p className="text-xs text-slate-300 rounded-lg border border-slate-700 bg-slate-800/50 px-3 py-2 leading-relaxed">
+                  Nel file HR passa solo l&apos;<strong className="text-white">ID provvedimento</strong>.
+                  {' '}L&apos;ID è <strong className="text-white">obbligatorio quando indichi numero o data</strong> del
+                  provvedimento: in quel caso va creato in CSA e inserito qui. Senza provvedimento le colonne
+                  del file HR restano vuote. Tipo, numero e data restano salvati per la comunicazione PDF.
+                </p>
 
                 <Field label="ID Provvedimento (9 cifre)">
-                  <input value={idProv}
+                  {idRichiesto && (
+                    <span className={`inline-block mb-1.5 text-xs px-2 py-0.5 rounded-full border
+                      ${idPresente
+                        ? 'bg-emerald-900/30 border-emerald-800/70 text-emerald-300'
+                        : 'bg-amber-900/40 border-amber-700/70 text-amber-300'}`}>
+                      obbligatorio: ci sono numero o data
+                    </span>
+                  )}
+                  <input ref={idProvRef} value={idProv}
                     onChange={e => handleIdProvChange(e.target.value)}
                     onBlur={() => setIdProv(padIdentificativoProvvedimento(idProv))}
-                    placeholder="000000000" maxLength={9}
-                    disabled={idProvDisabled}
-                    className={`${idProvDisabled ? inputDisabledCls : inputCls} font-mono tracking-widest`} />
-                  <p className="mt-1 text-xs text-slate-500">
-                    Basta il numero: viene completato a 9 cifre con gli zeri a sinistra
-                    (es. <span className="font-mono">25994</span> &rarr; <span className="font-mono">000025994</span>).
-                  </p>
+                    placeholder="000000000" maxLength={9} inputMode="numeric"
+                    aria-invalid={idMancante || undefined}
+                    className={`${inputCls} font-mono tracking-widest ${idMancante ? '!border-amber-600' : ''}`} />
+                  {idMancante ? (
+                    <p className="mt-1 text-xs text-amber-300">
+                      Manca l&apos;ID: il gruppo si salva, ma il file HR non si potrà creare finché non lo inserisci.
+                      L&apos;ID va creato in CSA.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Basta il numero: viene completato a 9 cifre con gli zeri a sinistra
+                      (es. <span className="font-mono">25994</span> &rarr; <span className="font-mono">000025994</span>).
+                    </p>
+                  )}
                 </Field>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Tipo Provvedimento">
                     <input value={tipoProv}
-                      onChange={e => handleTipoProvChange(e.target.value)}
+                      onChange={e => setTipoProv(e.target.value)}
                       placeholder={tipoProvDefault}
-                      disabled={estremiDisabled}
-                      className={estremiDisabled ? inputDisabledCls : inputCls} />
+                      className={inputCls} />
                   </Field>
                   <Field label="Numero Provvedimento">
                     <input value={numProv}
                       onChange={e => handleNumProvChange(e.target.value)}
-                      disabled={estremiDisabled}
-                      className={estremiDisabled ? inputDisabledCls : inputCls} />
+                      className={inputCls} />
                   </Field>
                 </div>
                 <Field label="Data Provvedimento">
                   <input type="date" value={dataProv}
-                    onChange={e => handleDataProvChange(e.target.value)}
-                    disabled={estremiDisabled}
-                    className={estremiDisabled ? inputDisabledCls : inputCls} />
+                    onChange={e => setDataProv(e.target.value)}
+                    className={inputCls} />
                 </Field>
 
-                <p className="text-xs text-slate-500" aria-live="polite">
-                  {provMode === 'identificativo'
-                    ? (conservaProv && estremiCompilati
-                        ? 'Export CSV: solo identificativo. Tipo/numero/data restano salvati per la comunicazione, non vanno nel CSV.'
-                        : 'Export CSV: identificativo valorizzato, tipo/numero/data vuoti.')
-                    : provMode === 'estremi'
-                      ? 'Export CSV: tipo/numero/data valorizzati, identificativo vuoto.'
-                      : 'Nessun provvedimento impostato: le quattro colonne restano vuote nel CSV.'}
+                <p className={`text-xs ${idMancante ? 'text-amber-300' : 'text-slate-500'}`} aria-live="polite">
+                  {idMancante
+                    ? 'File HR bloccato: manca l\u2019ID provvedimento.'
+                    : idPresente
+                      ? `File HR: ${padIdentificativoProvvedimento(idProv)} (tipo, numero e data non vanno nel file).`
+                      : 'File HR: colonne del provvedimento vuote.'}
                 </p>
               </>
             )}
@@ -842,9 +827,6 @@ function rifCedolinoLen(v: string): number {
 const inputCls = `w-full px-3 py-2 rounded-lg bg-slate-800 border border-slate-700
   text-white text-sm placeholder-slate-500
   focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition`
-
-const inputDisabledCls = `w-full px-3 py-2 rounded-lg bg-slate-800/40 border border-slate-800
-  text-slate-500 text-sm placeholder-slate-700 cursor-not-allowed`
 
 const inputErrCls = `w-full px-3 py-2 rounded-lg bg-slate-800 border border-red-500/70
   text-white text-sm placeholder-slate-500

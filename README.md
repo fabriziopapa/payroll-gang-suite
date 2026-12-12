@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.09-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.12-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -47,7 +47,8 @@ payroll-gang-suite/
 │       │                        #   client.test.ts: niente refresh dopo un 401 di login/attivazione)
 │       ├── components/          # Componenti React (ConfirmDialog, ToastManager, Layout,
 │       │                        #   ModaleContiCsa, PaesiContoCard, TipiContoPage, …)
-│       │   ├── editor/          #   DettaglioCard, DettaglioFormModal, ComunicazioneModal
+│       │   ├── editor/          #   DettaglioCard, DettaglioFormModal, ComunicazioneModal,
+│       │   │                    #   ProvvedimentoMancanteModal (file HR fermo se manca l'ID provvedimento)
 │       │   ├── versamenti/      #   Versamenti enti: RubricaEntiTab, ModelliMailTab, Modali
 │       │   │                    #   (dettaglio ente, anteprima EML), genera.ts, ui.tsx
 │       │   ├── cral/            #   Modulo CRAL: schede Soci, Sedi, Importazione, Da validare, Eventi
@@ -74,7 +75,8 @@ payroll-gang-suite/
 │                                #   e pillola «liquidazione …» (mese scelto o, in mancanza, dalla data)
 │                                # csvDecimale.test.ts: separatore decimale dei file HR (virgola/punto)
 │                                # perPagina.ts (+ test): righe per pagina scritte a mano (Dashboard), numeri di pagina
-│                                # provvedimento.ts (+ test): ID e estremi del provvedimento, salvataggio vs CSV HR
+│                                # provvedimento.ts (+ test): ID e estremi del provvedimento; nel file HR solo l'ID,
+│                                #   obbligatorio con numero o data (gruppiSenzaIdProvvedimento)
 │                                # versamentiCsv.ts (+ test): lettura STAMPA_VERSAMENTI (mesi, importi, data di nascita)
 │                                # versamentiModelli.ts / versamentiAllegati.ts / versamentiEml.ts
 │                                #   (+ versamentiDocumenti.test.ts): segnaposto, CSV/PDF allegati, EML per Outlook
@@ -153,7 +155,7 @@ payroll-gang-suite/
 - **Editor** — gruppi di liquidazione, nominativi HR, importi, ruoli storici
   - **Badge importo** — scomposizione dell'importo lordo in voci singole (floating panel), memorizzazione persistente in `importoBudget[]`
   - **Navigazione Excel** — `Enter` su importo passa al nominativo successivo, frecce su/giù disabilitate sul campo numerico
-  - **Provvedimento del gruppo** (dalla 26.10.13) — flag *Conserva numero e data insieme all'ID*, attivo di default: il gruppo salva ID a 9 cifre **e** tipo/numero/data, ma nel CSV HR — da *CSV HR*, dal download del gruppo, da *Esporta CSV* e dal Viewer — esce **solo l'ID** (`000025994;;;`). Numero e data servono alla comunicazione PDF. Senza ID escono gli estremi; con il flag spento i blocchi tornano alternativi come prima. Regola in `utils/provvedimento.ts`: `normalizeProvvedimentoSalvataggio()` per il salvataggio, `normalizeProvvedimento()` per l'export (unico punto: `buildCsvRows`).
+  - **Provvedimento del gruppo** (dalla 26.12.12) — nel file HR passa **solo l'ID provvedimento** a 9 cifre (`000025994;;;`), mai tipo, numero o data, da qualunque pulsante: *CSV HR* (in alto e nella barra in fondo), download del singolo gruppo, Viewer. L'ID è **obbligatorio quando il gruppo indica numero o data**: va creato in CSA. Se manca, il file non si crea e si apre la finestra *File HR non creato* con l'elenco preciso dei gruppi (nome, voce, competenza, nominativi, numero e data) e **Inserisci ID**, che apre la form del gruppo sulla scheda *Provvedimento* con il cursore sull'ID; completati i gruppi, *Crea file HR*. Nel Viewer (archiviate) la finestra spiega di ripristinare la liquidazione. Senza provvedimento le colonne restano vuote; il solo tipo (029 precompilato) non conta e non esce. Il gruppo si salva anche senza ID e conserva sempre tipo/numero/data per la comunicazione PDF; sulla card compare il badge *ID provv. mancante*. Regola in `utils/provvedimento.ts`: `provvedimentoPerFileHr()` e `gruppiSenzaIdProvvedimento()`; `buildCsvRows` rifiuta un gruppo da bloccare (`IdProvvedimentoMancanteError`) come seconda barriera.
   - **Incolla lista** — parsing intelligente di righe incollate: rileva automaticamente importo in formato italiano (`1.200,00`) o inglese (`1,200.00`), ricerca fuzzy con normalizzazione accenti e fallback per token parziali
 - **Viewer** — visualizzazione read-only delle liquidazioni archiviate con export CSV/TXT attivi
 - **Ricerca** — ricerca fulltext cross-bozza (per nome o testo libero), report aggregati per matricola / voce / periodo con export CSV; caricamento dati in singola query (no N+1)
@@ -704,6 +706,18 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.12
+**Nel file HR solo l'ID provvedimento, obbligatorio con numero o data**
+
+- **File HR** (voci variabili: *CSV HR* in alto e nella barra in fondo, download del gruppo, Viewer): nelle colonne del provvedimento esce **solo l'ID** a 9 cifre; tipo, numero e data **mai**. Restano salvati nel gruppo per la comunicazione PDF.
+- **ID obbligatorio con numero o data**: se un gruppo con nominativi ha numero o data del provvedimento e non l'ID, il file non si crea. Si apre *File HR non creato: manca l'ID provvedimento* con l'elenco preciso dei gruppi (colore, nome, voce, competenza, nominativi, «tipo 029 numero 125811 del 03/09/2026 — manca l'ID») e **Inserisci ID** per ciascuno: apre la form del gruppo sulla scheda *Provvedimento* con il cursore sull'ID. La finestra si aggiorna a ogni inserimento; a elenco vuoto, *Crea file HR*. Nel Viewer (liquidazioni archiviate) la finestra spiega di ripristinare la liquidazione dalla Dashboard e non crea il file.
+- **Senza provvedimento**: colonne vuote, nessun blocco, come prima. I gruppi senza nominativi non bloccano (non producono righe).
+- **Form del gruppo, scheda Provvedimento**: nota fissa che spiega la regola; etichetta *obbligatorio: ci sono numero o data* accanto all'ID quando serve, con avviso se manca; riga di stato su cosa uscirà nel file. ID e tipo/numero/data sempre modificabili insieme: **sparisce** l'interruttore *Conserva numero e data insieme all'ID* (si conserva sempre; `conservaEstremiProvvedimento` resta nei dati, sempre `true`). Il gruppo si salva anche senza ID.
+- **Card del gruppo**: badge *ID provv. mancante* quando il file sarebbe bloccato; cliccandolo si apre la form sull'ID.
+- **Cosa cambia rispetto alla 26.12.09**: un gruppo con numero e/o data e senza ID prima usciva con gli estremi (`;029;125810;2026-09-02`), ora blocca il file. Un gruppo con il **solo tipo** prima usciva `;029;;`, ora `;;;`. Tutti gli altri casi (ID, ID con estremi, nessun provvedimento, placeholder di soli zeri) danno un file **identico byte per byte**.
+- Regola unica in `client/src/utils/provvedimento.ts` (`idProvvedimentoRichiesto`, `idProvvedimentoMancante`, `provvedimentoPerFileHr`, `gruppiSenzaIdProvvedimento`, `IdProvvedimentoMancanteError`); `buildCsvRows` rifiuta un gruppo da bloccare come seconda barriera. Nuovo `components/editor/ProvvedimentoMancanteModal.tsx`; il file HR dell'editor e del gruppo si crea in un solo punto (`EditorPage.richiediFileHr`). Area Emolumenti invariata (file proprio, solo estremi). Server e database invariati, nessuna migrazione.
+- Test: client 155 (nuovi casi in `provvedimento.test.ts`; `csvDecimale.test.ts` aggiornato: il gruppo di prova ha ora l'ID), server 217 (216 superati, 1 saltato), typecheck e build. Confronto con la 26.12.09 su 9 casi di provvedimento. Prova in Chromium con dati inventati, 22 controlli: badge, scarico del gruppo senza blocco e con blocco, elenco preciso, *Crea file HR* disabilitato, form sulla scheda giusta con il cursore sull'ID, file letto (solo ID o colonne vuote, 14 righe), estremi conservati, Viewer senza file, telefono a 390 px.
 
 ### 26.12.09
 **Rate limit per utente, 429 vero e incolla elenco in una sola richiesta**

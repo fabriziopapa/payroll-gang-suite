@@ -8,7 +8,9 @@ import { useState, useMemo, useRef, useEffect } from 'react'
 import { useStore } from '../store/useStore'
 import { bozzeApi, vociConfigApi } from '../api/endpoints'
 import { ApiError } from '../api/client'
-import { buildCsvRows, serializeCsv, downloadCsv, separatoreDecimale } from '../utils/biz'
+import { buildCsvRows, serializeCsv, downloadCsv, separatoreDecimale, contaRigheCsv } from '../utils/biz'
+import { gruppiSenzaIdProvvedimento, IdProvvedimentoMancanteError } from '../utils/provvedimento'
+import ProvvedimentoMancanteModal from '../components/editor/ProvvedimentoMancanteModal'
 import DettaglioCard       from '../components/editor/DettaglioCard'
 import DettaglioFormModal  from '../components/editor/DettaglioFormModal'
 import NominativoFormModal from '../components/editor/NominativoFormModal'
@@ -28,7 +30,14 @@ export default function EditorPage() {
   const [dettaglioModal, setDettaglioModal] = useState<{
     open: boolean
     existing?: DettaglioLiquidazione
+    /** 26.12.12: apertura dalla finestra dell'ID provvedimento */
+    tab?: 'base' | 'provvedimento' | 'avanzato'
+    focusIdProvvedimento?: boolean
   }>({ open: false })
+
+  // 26.12.12 — file HR in attesa dell'ID provvedimento.
+  // scope null = tutti i gruppi (CSV HR); [id] = il solo gruppo scaricato.
+  const [fileHr, setFileHr] = useState<{ scope: string[] | null } | null>(null)
 
   const [nominativoModal, setNominativoModal] = useState<{
     open: boolean
@@ -109,13 +118,51 @@ export default function EditorPage() {
     }
   }
 
-  // ── Export CSV ────────────────────────────────────────────
+  // ── File HR (26.12.12) ────────────────────────────────────
+  // Un solo punto per CSV HR (intestazione e barra in fondo) e per lo
+  // scarico del singolo gruppo. Se un gruppo ha numero o data del
+  // provvedimento senza l'ID, il file non si fa: si apre la finestra che
+  // dice quali gruppi completare.
+  function gruppiDelFile(scope: string[] | null) {
+    return scope ? dettagli.filter(d => scope.includes(d.id)) : dettagli
+  }
+
+  function creaFileHr(scope: string[] | null) {
+    const gruppi = gruppiDelFile(scope)
+    let rows
+    try {
+      rows = buildCsvRows(gruppi, nominativi, settings.coefficienti, settings.coefficientiContoTerzi)
+    } catch (err) {
+      // seconda barriera: non dovrebbe mai scattare, i pulsanti controllano prima
+      if (err instanceof IdProvvedimentoMancanteError) { setFileHr({ scope }); return }
+      throw err
+    }
+    const csv = serializeCsv(rows, separatoreDecimale(settings))
+    if (scope && gruppi.length === 1) {
+      const slug = (gruppi[0]!.nomeDescrittivo || 'gruppo').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)
+      downloadCsv(csv, `liquidazione_${slug}.csv`)
+    } else {
+      const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+      const nomePart = currentBozzaNome.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30)
+      downloadCsv(csv, `liquidazione_${nomePart}_${datePart}.csv`)
+    }
+    setFileHr(null)
+  }
+
+  function richiediFileHr(scope: string[] | null) {
+    if (gruppiSenzaIdProvvedimento(gruppiDelFile(scope), nominativi).length > 0) {
+      setFileHr({ scope })
+      return
+    }
+    creaFileHr(scope)
+  }
+
   function handleExportCsv() {
-    const rows     = buildCsvRows(dettagli, nominativi, settings.coefficienti, settings.coefficientiContoTerzi)
-    const csv      = serializeCsv(rows, separatoreDecimale(settings))
-    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '')
-    const nomePart = currentBozzaNome.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30)
-    downloadCsv(csv, `liquidazione_${nomePart}_${datePart}.csv`)
+    richiediFileHr(null)
+  }
+
+  function apriProvvedimento(det: DettaglioLiquidazione) {
+    setDettaglioModal({ open: true, existing: det, tab: 'provvedimento', focusIdProvvedimento: true })
   }
 
   // ── Export TXT matricole per ruolo (tutti i gruppi) ──────
@@ -149,10 +196,14 @@ export default function EditorPage() {
 
   const totalNoms = nominativi.length
   const canExport = dettagli.length > 0 && totalNoms > 0
-  const csvRows   = useMemo(
-    () => canExport ? buildCsvRows(dettagli, nominativi, settings.coefficienti, settings.coefficientiContoTerzi) : [],
-    [dettagli, nominativi, settings.coefficienti, settings.coefficientiContoTerzi, canExport],
+  // Solo il numero di righe per il banner: buildCsvRows qui lancerebbe
+  // l'errore dell'ID mancante a ogni render (26.12.12).
+  const csvRowCount = useMemo(
+    () => canExport ? contaRigheCsv(dettagli, nominativi) : 0,
+    [dettagli, nominativi, canExport],
   )
+  const fileHrGruppi = fileHr ? gruppiDelFile(fileHr.scope) : []
+  const fileHrMancanti = fileHr ? gruppiSenzaIdProvvedimento(fileHrGruppi, nominativi) : []
 
   return (
     <div className="flex gap-0 min-h-full">
@@ -326,6 +377,8 @@ export default function EditorPage() {
                 collapsed={collapsedIds.has(det.id)}
                 onSetCollapsed={next => setCollapsedOne(det.id, next)}
                 onEdit={() => setDettaglioModal({ open: true, existing: det })}
+                onEditProvvedimento={() => apriProvvedimento(det)}
+                onScaricaCsv={() => richiediFileHr([det.id])}
                 onAddNominativo={() => setNominativoModal({ open: true, dettaglio: det })}
               />
             ))}
@@ -348,7 +401,7 @@ export default function EditorPage() {
         {/* Banner info export */}
         {canExport && (
           <CsvInfoBanner
-            rows={csvRows.length}
+            rows={csvRowCount}
             onExport={handleExportCsv}
             // Le stesse azioni dell'intestazione, con lo stesso stato: qui non
             // si duplica la logica, si duplica solo il punto in cui si clicca.
@@ -369,7 +422,25 @@ export default function EditorPage() {
       {dettaglioModal.open && (
         <DettaglioFormModal
           existing={dettaglioModal.existing}
+          initialTab={dettaglioModal.tab}
+          focusIdProvvedimento={dettaglioModal.focusIdProvvedimento}
           onClose={() => setDettaglioModal({ open: false })}
+        />
+      )}
+
+      {/* File HR in attesa dell'ID: nascosta mentre la form del gruppo e'
+          aperta (una finestra alla volta), ricompare aggiornata alla chiusura */}
+      {fileHr && !dettaglioModal.open && (
+        <ProvvedimentoMancanteModal
+          gruppi={fileHrMancanti}
+          totaleGruppi={fileHrGruppi.length}
+          modificabile
+          onInserisciId={id => {
+            const det = dettagli.find(d => d.id === id)
+            if (det) apriProvvedimento(det)
+          }}
+          onCrea={() => creaFileHr(fileHr.scope)}
+          onClose={() => setFileHr(null)}
         />
       )}
 

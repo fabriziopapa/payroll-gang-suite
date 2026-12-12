@@ -11,7 +11,7 @@ import type {
 } from '../types'
 import { CSV_FIXED } from '../constants/csvDefaults'
 import { isRuoloScorporabile } from '../constants/scorporoCoefficients'
-import { normalizeProvvedimento } from './provvedimento'
+import { provvedimentoPerFileHr, gruppiSenzaIdProvvedimento, IdProvvedimentoMancanteError } from './provvedimento'
 
 // ── Scorporo ─────────────────────────────────────────────────
 
@@ -68,6 +68,12 @@ export function buildCsvRows(
 ): CsvExportRow[] {
   const rows: CsvExportRow[] = []
 
+  // Seconda barriera (26.12.12): i pulsanti controllano gia' prima di
+  // chiamare; se un gruppo con numero/data e senza ID arriva fin qui, il
+  // file non si fa.
+  const mancanti = gruppiSenzaIdProvvedimento(dettagli, nominativi)
+  if (mancanti.length > 0) throw new IdProvvedimentoMancanteError(mancanti)
+
   for (const det of dettagli) {
     const noms = nominativi.filter(n => n.dettaglioId === det.id)
     const [anno, mese] = parseCompetenza(det.competenzaLiquidazione)
@@ -78,11 +84,10 @@ export function buildCsvRows(
         comparto:                    CSV_FIXED.comparto,
         ruolo:                       nom.ruolo,
         codiceVoce:                  det.voce,
-        // Provvedimento: identificativo XOR estremi (tipo/numero/data).
-        // Un solo blocco finisce nel CSV, l'altro resta vuoto — anche se il
-        // gruppo li conserva entrambi (conservaEstremiProvvedimento): vince l'ID.
-        // Unico punto per CSV HR, download del gruppo, Esporta CSV e Viewer.
-        ...normalizeProvvedimento(det),
+        // Provvedimento (26.12.12): nel file HR solo l'identificativo,
+        // tipo/numero/data sempre vuoti. Unico punto per CSV HR, download del
+        // gruppo e Viewer.
+        ...provvedimentoPerFileHr(det),
         annoCompetenzaLiquidazione:  anno,
         meseCompetenzaLiquidazione:  mese,
         dataCompetenzaVoce:          det.dataCompetenzaVoce,
@@ -108,6 +113,12 @@ export function buildCsvRows(
   }
 
   return rows
+}
+
+/** Righe che il file HR avrebbe: una per nominativo di un gruppo presente. */
+export function contaRigheCsv(dettagli: DettaglioLiquidazione[], nominativi: Nominativo[]): number {
+  const ids = new Set(dettagli.map(d => d.id))
+  return nominativi.filter(n => ids.has(n.dettaglioId)).length
 }
 
 /** Header CSV HR (24 colonne) */

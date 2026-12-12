@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   conservaEstremi, normalizeProvvedimento, normalizeProvvedimentoSalvataggio,
+  idProvvedimentoRichiesto, idProvvedimentoMancante, provvedimentoPerFileHr,
+  gruppiSenzaIdProvvedimento, IdProvvedimentoMancanteError,
 } from './provvedimento.ts'
 import { buildCsvRows, serializeCsv } from './biz.ts'
 import { buildPdfFragment } from './pdfBuilder.ts'
@@ -67,9 +69,65 @@ test('CSV HR: gruppo con ID ed estremi salvati -> esce solo l\'ID', () => {
   assert.equal(colonneProv(det), '000025994;;;')         // ...ma non esportato
 })
 
-test('CSV HR: flag ON senza ID -> escono gli estremi, data ISO', () => {
+// ── 26.12.12: nel file HR solo l'ID; obbligatorio con numero o data ──
+
+test('file HR: numero e data senza ID -> il file NON si fa (prima uscivano gli estremi)', () => {
   const det = gruppo({ tipoProvvedimento: '029', numeroProvvedimento: '900006', dataProvvedimento: '2026-09-02' })
-  assert.equal(colonneProv(det), ';029;900006;2026-09-02')
+  assert.throws(() => colonneProv(det), (e: unknown) =>
+    e instanceof IdProvvedimentoMancanteError && e.gruppi.length === 1 && e.gruppi[0]!.id === 'g1')
+})
+
+test('file HR: basta il numero, o basta la data, per rendere obbligatorio l\'ID', () => {
+  assert.equal(idProvvedimentoRichiesto({ numeroProvvedimento: '900006' }), true)
+  assert.equal(idProvvedimentoRichiesto({ dataProvvedimento: '2026-09-02' }), true)
+  assert.throws(() => colonneProv(gruppo({ numeroProvvedimento: '900006' })), IdProvvedimentoMancanteError)
+  assert.throws(() => colonneProv(gruppo({ dataProvvedimento: '2026-09-02' })), IdProvvedimentoMancanteError)
+})
+
+test('file HR: il solo tipo (029 precompilato) non rende obbligatorio l\'ID', () => {
+  assert.equal(idProvvedimentoRichiesto({ tipoProvvedimento: '029' }), false)
+  assert.equal(colonneProv(gruppo({ tipoProvvedimento: '029' })), ';;;')
+})
+
+test('file HR: solo ID -> ID a 9 cifre, tre colonne vuote', () => {
+  assert.equal(colonneProv(gruppo({ identificativoProvvedimento: '25994' })), '000025994;;;')
+})
+
+test('file HR: ID con numero e data -> esce solo l\'ID', () => {
+  assert.equal(colonneProv(gruppo({ ...PIENO })), '000025994;;;')
+})
+
+test('file HR: ID di soli zeri vale come mancante', () => {
+  const det = gruppo({ identificativoProvvedimento: '000000000', numeroProvvedimento: '900006' })
+  assert.equal(idProvvedimentoMancante(det), true)
+  assert.throws(() => colonneProv(det), IdProvvedimentoMancanteError)
+})
+
+test('file HR: provvedimentoPerFileHr non restituisce mai gli estremi', () => {
+  for (const p of [PIENO, { ...PIENO, identificativoProvvedimento: '' }, {}, { tipoProvvedimento: '029' }]) {
+    const r = provvedimentoPerFileHr(p)
+    assert.deepEqual([r.tipoProvvedimento, r.numeroProvvedimento, r.dataProvvedimento], ['', '', ''])
+  }
+})
+
+test('gruppiSenzaIdProvvedimento: elenco preciso, solo gruppi con nominativi', () => {
+  const g1 = gruppo({ id: 'g1', nomeDescrittivo: 'OVT', numeroProvvedimento: '900006', dataProvvedimento: '2026-09-02', tipoProvvedimento: '029' })
+  const g2 = gruppo({ id: 'g2', nomeDescrittivo: 'Vuoto', numeroProvvedimento: '900007' })   // nessun nominativo
+  const g3 = gruppo({ id: 'g3', nomeDescrittivo: 'Con ID', ...PIENO })
+  const g4 = gruppo({ id: 'g4', nomeDescrittivo: 'Senza provv.' })
+  const noms = [{ dettaglioId: 'g1' }, { dettaglioId: 'g1' }, { dettaglioId: 'g3' }, { dettaglioId: 'g4' }]
+  const r = gruppiSenzaIdProvvedimento([g1, g2, g3, g4], noms)
+  assert.deepEqual(r.map(g => [g.id, g.nominativi, g.numeroProvvedimento, g.dataProvvedimento, g.tipoProvvedimento]),
+    [['g1', 2, '900006', '2026-09-02', '029']])
+})
+
+test('file HR: un gruppo bloccato ferma tutto il file, anche se gli altri sono a posto', () => {
+  const ok  = gruppo({ id: 'g1', identificativoProvvedimento: '25994' })
+  const ko  = gruppo({ id: 'g2', numeroProvvedimento: '900006' })
+  const nom2 = { ...NOM, id: 'n2', dettaglioId: 'g2' } as Nominativo
+  assert.throws(() => buildCsvRows([ok, ko], [NOM, nom2], {}), (e: unknown) =>
+    e instanceof IdProvvedimentoMancanteError && e.gruppi.map(g => g.id).join() === 'g2')
+  assert.equal(buildCsvRows([ok], [NOM, nom2], {}).length, 1)   // il solo gruppo a posto si esporta
 })
 
 test('CSV HR: nessun provvedimento -> quattro colonne vuote', () => {

@@ -10,6 +10,8 @@ import { useMemo, useEffect, useState, useRef, useCallback } from 'react'
 import { useStore, type BozzaDati } from '../store/useStore'
 import { bozzeApi } from '../api/endpoints'
 import ArchiviaLiquidazioneModal from '../components/ArchiviaLiquidazioneModal'
+import ProvvedimentoMancanteModal from '../components/editor/ProvvedimentoMancanteModal'
+import { gruppiSenzaIdProvvedimento } from '../utils/provvedimento'
 import { showToast } from '../components/ToastManager'
 import {
   calcolaImportoCSV, calcolaTotali, buildCsvRows,
@@ -22,6 +24,8 @@ export default function ViewerPage() {
   const { viewerBozza, navigate, settings, loadBozzaInViewer, upsertBozza } = useStore()
   // Modal modifica dati liquidazione (data + ID CSA) su archiviata
   const [editInfo, setEditInfo] = useState(false)
+  // 26.12.12: file HR bloccato da gruppi con numero/data e senza ID
+  const [fileHrBloccato, setFileHrBloccato] = useState(false)
 
   // ── Vista: collasso per-gruppo + ricerca globale (Ctrl+F) ──
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
@@ -119,6 +123,12 @@ export default function ViewerPage() {
 
   // ── Export CSV HR ────────────────────────────────────────────
   function handleExportCsv() {
+    // 26.12.12: con numero o data del provvedimento serve l'ID. Su una
+    // liquidazione archiviata non si inserisce da qui: si spiega cosa fare.
+    if (gruppiSenzaIdProvvedimento(dettagli, nominativi).length > 0) {
+      setFileHrBloccato(true)
+      return
+    }
     const rows    = buildCsvRows(dettagli, nominativi, settings.coefficienti, settings.coefficientiContoTerzi)
     const csv     = serializeCsv(rows, separatoreDecimale(settings))
     const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '')
@@ -168,6 +178,16 @@ export default function ViewerPage() {
             } catch { showToast("Errore durante l'aggiornamento", 'error') }
           }}
           onClose={() => setEditInfo(false)}
+        />
+      )}
+
+      {fileHrBloccato && (
+        <ProvvedimentoMancanteModal
+          gruppi={gruppiSenzaIdProvvedimento(dettagli, nominativi)}
+          totaleGruppi={dettagli.length}
+          modificabile={false}
+          onCrea={() => setFileHrBloccato(false)}
+          onClose={() => setFileHrBloccato(false)}
         />
       )}
 

@@ -12,7 +12,8 @@ function gruppo(over: Partial<DettaglioLiquidazione> = {}): DettaglioLiquidazion
     id: 'g1', colore: '#000', nomeDescrittivo: 'test', voce: '00299', capitolo: '000229',
     competenzaLiquidazione: '10/2026', dataCompetenzaVoce: '2026-10-31',
     flagScorporo: false, riferimentoCedolino: 'TL@TEST@',
-    identificativoProvvedimento: '', tipoProvvedimento: '029', numeroProvvedimento: '900006',
+    // 26.12.12: con numero e data serve l'ID, altrimenti il file non si fa
+    identificativoProvvedimento: '000025994', tipoProvvedimento: '029', numeroProvvedimento: '900006',
     dataProvvedimento: '2026-09-02',
     aliquota: 0, parti: 0, flagAdempimenti: 0, idContrattoCSA: '', centroCosto: '', note: '',
     ...over,
@@ -65,7 +66,7 @@ test('il separatore decimale non tocca il resto del tracciato', () => {
   const senzaNumeri = (r: string) => r.split(';').filter((_, i) => i < 12 || i > 14).join(';')
   assert.equal(senzaNumeri(v[1]!), senzaNumeri(p[1]!))       // date e codici identici
   assert.ok(v[1]!.includes('31/10/2026'))                    // dataCompetenzaVoce GG/MM/AAAA
-  assert.ok(v[1]!.includes(';2026-09-02;'))                  // dataProvvedimento ISO
+  assert.equal(v[1]!.split(';').slice(4, 8).join(';'), '000025994;;;')  // 26.12.12: solo l'ID, mai gli estremi
 })
 
 test('l\'export non modifica le righe in memoria', () => {
