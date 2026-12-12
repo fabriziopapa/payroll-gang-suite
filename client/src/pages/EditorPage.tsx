@@ -7,6 +7,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useStore } from '../store/useStore'
 import { bozzeApi, vociConfigApi } from '../api/endpoints'
+import { ApiError } from '../api/client'
 import { buildCsvRows, serializeCsv, downloadCsv, separatoreDecimale } from '../utils/biz'
 import DettaglioCard       from '../components/editor/DettaglioCard'
 import DettaglioFormModal  from '../components/editor/DettaglioFormModal'
@@ -94,7 +95,14 @@ export default function EditorPage() {
       setSaveSuccess(true)
       setTimeout(() => setSaveSuccess(false), 3000)
     } catch (err: unknown) {
-      setSaveError((err as Error).message ?? 'Errore durante il salvataggio.')
+      // 429: il salvataggio non e' fallito per un guasto, si e' superato il
+      // limite di richieste. Dirlo in chiaro, con l'attesa indicata dal server.
+      if (err instanceof ApiError && err.code === 'RATE_LIMIT_EXCEEDED') {
+        const attesa = err.retryAfterSec > 0 ? `fra ${err.retryAfterSec} secondi` : 'fra un minuto'
+        setSaveError(`Troppe richieste in poco tempo: la bozza non è stata salvata. Riprova ${attesa}.`)
+      } else {
+        setSaveError((err as Error).message ?? 'Errore durante il salvataggio.')
+      }
     } finally {
       setSaving(false)
       savingRef.current = false

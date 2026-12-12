@@ -29,6 +29,7 @@ const AZIONE_META: Record<string, AzioneMeta> = {
   USER_QR_REGENERATED:           { label: 'QR/TOTP rigenerato',          tono: 'info' },
   REFRESH_FINGERPRINT_CHANGED:   { label: 'Fingerprint sessione cambiato', tono: 'warn' },
   REFRESH_TOKEN_THEFT_SUSPECTED: { label: 'Sospetto furto token',        tono: 'danger' },
+  RATE_LIMIT_SUPERATO:           { label: 'Limite richieste superato',   tono: 'warn' },
   SETTINGS_UPDATED:              { label: 'Impostazioni aggiornate',     tono: 'info' },
   CSV_SEPARATORE_DECIMALE:       { label: 'Separatore decimale file HR', tono: 'warn' },
   CERTIFICATO_CREATO:            { label: 'Certificato creato',          tono: 'ok' },

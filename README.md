@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.06.S-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.09-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -104,6 +104,8 @@ payroll-gang-suite/
 │       │                        #   multi-scheda o revoca di tutte le sessioni, con test) ·
 │       │                        # erroreDb.ts (errori del database senza i valori della query, per
 │       │                        #   log e import_log: drizzle >= 0.44 li mette nel messaggio, con test) ·
+│       │                        # rateLimit.ts (chiave del limite globale per utente o per IP, una
+│       │                        #   riga d'audit per chiave e finestra, con test) ·
 │       │                        # areaConto.ts (regola IT/SEPA/EXTRA_UE — elenco EPC v8.0, con test;
 │       │                        #   unica fonte dell'area del conto, anche per GET /area-conto) ·
 │       │                        # versamenti.ts (email degli enti, schema dei modelli mail, con test) ·
@@ -674,6 +676,7 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 | `PARENTELA_FIGLIO` | Codice `rapportoParentela` per figlio/figlia (default `FG`) |
 | `CINECA_PROXY_URL` | Reverse proxy in Italia per CSA-WS (opzionale) — necessario se il server è fuori UE (CINECA geo-blocca gli IP extra-UE). Attivazione runtime dal toggle *Proxy Italia per API CINECA* in Impostazioni → Moduli. Il setup del proxy e' nella documentazione operativa interna. |
 | `CINECA_PROXY_SECRET` | Secret condiviso (≥32 char) inviato al proxy come header `X-Proxy-Auth` |
+| `RATE_LIMIT_USER_MAX` | Richieste al minuto per utente autenticato (default 300, dalla 26.12.09). Le anonime restano a `RATE_LIMIT_MAX` per IP (default 100) |
 | `PGS_AMBIENTE` | Nome dell'ambiente negli archivi CRAL esportati e nei nomi dei file (opzionale; senza, il dominio). Es. `PROD`, `PRE` |
 
 ---
@@ -686,7 +689,7 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 - Refresh token: Argon2id hash (32 MB, timeCost 2), selector O(1) per lookup, rotazione ad ogni uso
 - Cookie: `HttpOnly` + `Secure` + `SameSite=Strict`
 - TOTP secret cifrati a riposo con AES-256-GCM
-- Rate limiting globale (100 req/60s) + auth (5 req/300s)
+- Rate limiting globale per **utente** con token valido (`RATE_LIMIT_USER_MAX`, default 300 req/60s) e per **IP reale** sulle richieste anonime (`RATE_LIMIT_MAX`, 100 req/60s), con risposta 429 e riga `RATE_LIMIT_SUPERATO` nell'Audit (dalla 26.12.09); auth invariato (5 req/300s per IP, refresh 30 req/300s)
 - Cloudflare Turnstile su login e attivazione (fail-closed): ogni rifiuto finisce nel log PM2 come `Turnstile: verifica rifiutata` con il motivo (`missing_token`, `http_<n>`, `rejected` + `error-codes`, `timeout_<ms>ms`, `network:<codice>`)
 - Audit log append-only per login, CRUD bozze, import, settings, gestione utenti
 - Validazione strutturale JSONB `dati` bozze con `BozzaDatiSchema` (Zod) lato server
@@ -701,6 +704,20 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.09
+**Rate limit per utente, 429 vero e incolla elenco in una sola richiesta**
+
+Nasce dall'errore `INTERNAL_SERVER_ERROR` di stamattina su una bozza da 105 nominativi: l'incolla elenco chiedeva il ruolo alla data **una richiesta per nominativo**, superava il limite di 100 richieste al minuto e i salvataggi del minuto successivo venivano respinti, mostrati come errore interno.
+
+- **Incolla elenco** (finestra Nominativo, `NominativoFormModal.tsx`): il ruolo alla data di competenza si chiede con **una sola** `POST /anagrafiche/ruolo-at-bulk`, come fa gia' *Aggiorna Ruolo*, invece di una `GET /ruolo-at` per riga. Regole invariate (un risultato aggiorna il ruolo, nessuno lascia quello dell'anagrafica, piu' di uno si ignora). Se la richiesta fallisce non si tace piu': avviso «Ruoli alla data non verificati: dopo l'inserimento usa «Aggiorna Ruolo»» e le righe restano col ruolo dell'anagrafica.
+- **Limite superato = 429**, non piu' 500: l'`errorResponseBuilder` del limite globale non restituiva `statusCode`, `@fastify/rate-limit` 10 lancia quell'oggetto e l'error handler lo trattava come errore interno (`log.error` e `INTERNAL_SERVER_ERROR`). Ora 429 `RATE_LIMIT_EXCEEDED` con `Retry-After`. Nel salvataggio della bozza il messaggio dice «Troppe richieste in poco tempo: la bozza non e' stata salvata. Riprova fra N secondi».
+- **Limite per utente**: con un token d'accesso dalla firma valida il contatore e' per utente, `RATE_LIMIT_USER_MAX` (nuova, default **300 al minuto**); senza token, o con token falso o scaduto, per IP reale (`CF-Connecting-IP`) a `RATE_LIMIT_MAX` (100). Qui si verifica solo la firma: autenticazione e blocklist restano in `authenticate`. Il plugin e' registrato dopo la composition root (serve `authService`) e sempre prima delle rotte (`lib/rateLimit.ts`, `app.ts`).
+- **Chi sfora finisce nell'Audit**: azione `RATE_LIMIT_SUPERATO` («Limite richieste superato») con utente (vuoto per le anonime), IP reale, metodo, percorso della rotta (es. `/api/v1/bozze/:id`, senza query string ne' valori), limite e finestra. Al massimo **una riga per utente o IP al minuto**, perche' una raffica non riempia `audit_log`; la scrittura non blocca la risposta. Anche un avviso nel log PM2.
+- Login e refresh: **stessi limiti** (5 ogni 5 minuti per il login, 30 ogni 5 minuti per il refresh, per IP). Unica differenza: oltre il limite del refresh la risposta era **500** (la regola dedicata passa anche dal limite globale, col suo builder difettoso) e ora e' **429** con `Retry-After`, che il client gestisce gia' con l'avviso e il nuovo tentativo invece di «Errore server temporaneo».
+- Database invariato (nessuna migrazione). Nessuna variabile obbligatoria nuova nel `.env`.
+- Test: server 217 (216 superati, 1 saltato, 0 falliti; nuovo `lib/rateLimit.test.ts`), typecheck e build. Prova del plugin con la configurazione di `app.ts`: 100 anonime poi 429 con `Retry-After`; utente a 300 poi 429; un secondo utente dallo stesso IP non ne risente; token falso sul contatore dell'IP; una sola riga d'audit per chiave. Nella riga d'audit, limite e finestra sono quelli della rotta quando ne ha uno suo (refresh: 30 / 300 s).
+- **Regressione end-to-end** contro la 26.12.06.S sullo stesso database (dati inventati, PostgreSQL 16): 50 `GET` confrontate, identiche a meno del numero di versione; stessa bozza dopo la stessa `PUT` da 105 nominativi; `ruolo-at` e `ruolo-at-bulk` identici per 120 persone, con e senza data; login identico. Nel browser (Chromium) l'incolla da 105 righe sulla 26.12.06.S rifa' l'incidente (105 richieste, 14 respinte in silenzio, salvataggio 500, e al salvataggio successivo un ruolo attuale al posto di quello alla data); sulla 26.12.09 una sola richiesta, salvataggio 200, 105 ruoli giusti alla data; con il contatore esaurito apposta compaiono l'avviso sui ruoli e il messaggio «Riprova fra N secondi».
 
 ### 26.12.06.S
 **Sicurezza: dipendenze vulnerabili aggiornate, riuso dei refresh token, IP reale nell'audit, tag GCM**

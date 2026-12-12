@@ -9,7 +9,7 @@
 
 export const APP_NAME = 'Payroll Gang Suite' as const;
 // Convenzione: gli aggiornamenti di sicurezza usano il suffisso ".S"
-export const APP_VERSION = '26.12.06.S' as const;
+export const APP_VERSION = '26.12.09' as const;
 
 // ------------------------------------------------------------
 // RUOLI

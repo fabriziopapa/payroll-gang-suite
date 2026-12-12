@@ -42,7 +42,10 @@ const envSchema = z.object({
   COOKIE_SECRET: z.string().min(32).optional(),
 
   // Rate limiting
+  // Richieste anonime (senza token valido), per IP reale
   RATE_LIMIT_MAX: z.coerce.number().int().default(100),
+  // Richieste con token d'accesso valido, per utente (26.12.09)
+  RATE_LIMIT_USER_MAX: z.coerce.number().int().positive().default(300),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().default(60000),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().default(5),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().default(300000),

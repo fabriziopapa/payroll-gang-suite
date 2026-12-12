@@ -1,6 +1,6 @@
 {
   "name": "payroll-gang-suite",
-  "version": "26.12.06.S",
+  "version": "26.12.09",
   "private": true,
   "workspaces": [
     "client",

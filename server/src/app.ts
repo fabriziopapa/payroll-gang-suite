@@ -12,6 +12,7 @@ import { ZodError } from 'zod'
 import { env } from './config/env.js'
 import { clientIp } from './lib/clientIp.js'
 import { perLog } from './lib/erroreDb.js'
+import { chiaveRateLimit, creaRegistroSuperamenti, utenteDaChiave } from './lib/rateLimit.js'
 import { db, closeDb } from './db/connection.js'
 import { TOTPAuthModule } from './auth/modules/TOTPAuthModule.js'
 import { AuthService } from './auth/AuthService.js'
@@ -133,17 +134,8 @@ await app.register(cookie, {
   hook:   'onRequest',
 })
 
-// Rate limiting globale
-await app.register(rateLimit, {
-  max:        env.RATE_LIMIT_MAX,
-  timeWindow: env.RATE_LIMIT_WINDOW_MS,
-  // SEC-A5: chiave per IP reale (CF-Connecting-IP), non la catena XFF falsificabile
-  keyGenerator: (req: FastifyRequest) => clientIp(req),
-  errorResponseBuilder: () => ({
-    error: 'RATE_LIMIT_EXCEEDED',
-    message: 'Troppe richieste. Riprova tra poco.',
-  }),
-})
+// Rate limiting globale: registrato piu' sotto, dopo la composition root
+// (la chiave per utente usa authService) e prima delle routes.
 
 // ------------------------------------------------------------
 // Error handler globale
@@ -228,6 +220,61 @@ app.decorate('authService', authService)
 app.decorate('mailer',      mailer)
 app.decorate('authenticate', authenticate)
 app.decorate('db', db)
+
+// ------------------------------------------------------------
+// Rate limiting globale (26.12.09)
+// ------------------------------------------------------------
+// Chiave per UTENTE quando la richiesta porta un token d'accesso con firma
+// valida (RATE_LIMIT_USER_MAX), altrimenti per IP reale, CF-Connecting-IP
+// (RATE_LIMIT_MAX). Il keyGenerator verifica solo la firma: autenticazione e
+// blocklist restano in `authenticate` (lib/rateLimit.ts).
+// Deve restare PRIMA delle routes: il plugin si aggancia alle rotte
+// registrate dopo di lui.
+const superamentoDaRegistrare = creaRegistroSuperamenti(env.RATE_LIMIT_WINDOW_MS)
+
+await app.register(rateLimit, {
+  timeWindow: env.RATE_LIMIT_WINDOW_MS,
+  keyGenerator: (req: FastifyRequest) =>
+    chiaveRateLimit(req.headers.authorization, clientIp(req), t => authService.verifyAccessToken(t)),
+  max: (_req: FastifyRequest, key: string) =>
+    utenteDaChiave(key) ? env.RATE_LIMIT_USER_MAX : env.RATE_LIMIT_MAX,
+  // `statusCode` nel corpo: il plugin LANCIA questo oggetto e l'error handler
+  // lo restituisce col suo codice (429). Senza, finiva come 500
+  // INTERNAL_SERVER_ERROR (incidente del 2026-12-09).
+  errorResponseBuilder: (_req, ctx) => ({
+    statusCode: ctx.statusCode,
+    error:      'RATE_LIMIT_EXCEEDED',
+    message:    'Troppe richieste. Riprova tra poco.',
+  }),
+  // Chi ha sforato finisce nella pagina Audit: al massimo una riga per
+  // chiave e per finestra. Il percorso e' quello della rotta (`/bozze/:id`),
+  // senza query string ne' valori: nessun dato personale nel dettaglio.
+  // L'audit non blocca la risposta: un suo errore resta un avviso nel log.
+  onExceeded: (req: FastifyRequest, key: string) => {
+    if (!superamentoDaRegistrare(key)) return
+    const userId   = utenteDaChiave(key)
+    const percorso = req.routeOptions?.url ?? '(nessuna rotta)'
+    // Una rotta col suo limite (es. /auth/refresh: REFRESH_RATE_LIMIT_MAX su
+    // AUTH_RATE_LIMIT_WINDOW_MS) passa anche da qui: si scrive il SUO limite.
+    const daRotta  = req.routeOptions?.config?.rateLimit || undefined
+    const limite   = typeof daRotta?.max === 'number' ? daRotta.max
+                   : userId ? env.RATE_LIMIT_USER_MAX : env.RATE_LIMIT_MAX
+    const finestra = typeof daRotta?.timeWindow === 'number' ? daRotta.timeWindow : env.RATE_LIMIT_WINDOW_MS
+    req.log.warn({ rlKey: key, metodo: req.method, percorso, limite }, 'Rate limit superato')
+    auditRepo.log({
+      userId:   userId ?? undefined,
+      azione:   'RATE_LIMIT_SUPERATO',
+      entita:   'http',
+      dettagli: {
+        metodo:          req.method,
+        percorso,
+        limite,
+        finestraSecondi: Math.round(finestra / 1000),
+      },
+      ip:       clientIp(req),
+    }).catch(err => req.log.warn({ err }, 'Rate limit: riga di audit non scritta'))
+  },
+})
 
 // ------------------------------------------------------------
 // Routes — versionate sotto /api/v1

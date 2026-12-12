@@ -470,24 +470,32 @@ export default function NominativoFormModal({ dettaglio, onClose }: Props) {
       .map((r, i) => ({ r, i }))
       .filter(({ r }) => r.status === 'found' && r.match)
 
-    // Chunked Promise.all — max 15 parallele
-    const CHUNK = 15
-    const enriched = new Map<number, { ruolo: string; druolo: string }>()
+    if (toEnrich.length === 0) return
 
-    for (let c = 0; c < toEnrich.length; c += CHUNK) {
-      const chunk = toEnrich.slice(c, c + CHUNK)
-      await Promise.all(chunk.map(async ({ r, i }) => {
-        try {
-          const results = await anagraficheApi.ruoloAt(r.match!.matricola, dataDate)
-          if (results.length === 1) {
-            enriched.set(i, { ruolo: results[0]!.ruolo, druolo: results[0]!.druolo ?? '' })
-          }
-          // 0 risultati = ok, usa quello locale
-          // >1 risultati = ignoriamo per incolla (troppo complesso per batch)
-        } catch {
-          // ignora errori di rete, usa il ruolo locale
-        }
-      }))
+    // UNA sola richiesta bulk per tutte le righe (26.12.09). Prima era una
+    // ruolo-at per riga: con 100+ nominativi esauriva il rate limit e i
+    // salvataggi successivi fallivano (incidente del 2026-12-09).
+    const enriched = new Map<number, { ruolo: string; druolo: string }>()
+    let bulk: Awaited<ReturnType<typeof anagraficheApi.ruoloAtBulk>>
+    try {
+      bulk = await anagraficheApi.ruoloAtBulk(
+        [...new Set(toEnrich.map(({ r }) => r.match!.matricola))], dataDate,
+      )
+    } catch {
+      // Niente piu' errore silenzioso: le righe restano col ruolo locale,
+      // ma l'utente sa che non e' stato verificato alla data.
+      if (searchCancelRef.current === myGen) {
+        showToast('Ruoli alla data non verificati: dopo l’inserimento usa «Aggiorna Ruolo».', 'warning')
+      }
+      return
+    }
+    for (const { r, i } of toEnrich) {
+      const results = bulk[r.match!.matricola] ?? []
+      if (results.length === 1) {
+        enriched.set(i, { ruolo: results[0]!.ruolo, druolo: results[0]!.druolo ?? '' })
+      }
+      // 0 risultati = ok, usa quello locale
+      // >1 risultati = ignoriamo per incolla (troppo complesso per batch)
     }
 
     if (enriched.size > 0 && searchCancelRef.current === myGen) {
