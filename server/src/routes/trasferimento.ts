@@ -26,6 +26,7 @@
 // codice OTP: un token rubato non deve bastare a portarsi via i dati.
 // ============================================================
 
+import { COLONNE_ELENCO } from '../services/cral/esporta.js'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -220,7 +221,7 @@ export async function trasferimentoRoutes(app: FastifyInstance): Promise<void> {
     if (!sezioni.length) return reply.code(400).send({ error: 'NESSUNA_SEZIONE' })
     const dst = archivioDaStato(await cral.stato(), { app: VERSIONE, ambiente: ambienteDi(request), esportato: '' }, SEZIONI)
     const matricole = new Set((await cral.anagrafica()).map(a => a.matricola))
-    const { variazioni, daRimappare } = confrontaArchivio(src, dst, sezioni, matricole)
+    const { variazioni, daRimappare } = confrontaArchivio(src, dst, sezioni, matricole, { colonneElenco: COLONNE_ELENCO.map(c => c.id) })
     const riepilogo = { variazioni: conteggi(variazioni), app: src.app, stessoAmbiente: src.ambiente === ambienteDi(request), daRimappare }
     const lotto = await cral.creaLotto({ origine: 'PGSX', file: m.c.nome, ambiente: src.ambiente, esportato: src.esportato || null, sezioni, riepilogo }, variazioni, request.user?.id ?? null)
     caricamenti.delete(m.id)

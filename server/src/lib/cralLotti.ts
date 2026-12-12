@@ -27,7 +27,7 @@ export const FORMATO_ARCHIVIO = 'pgs-cral-archivio'
 export const SEZIONI = ['sedi', 'tabelle', 'soci', 'quote', 'eventi'] as const
 export type Sezione = typeof SEZIONI[number]
 export const ORDINE_SEZIONI: Record<Sezione, number> = { sedi: 0, tabelle: 1, soci: 2, quote: 3, eventi: 4 }
-export type Entita = 'sede' | 'tipo' | 'tipologia' | 'confezione' | 'unita' | 'stato' | 'tessera' | 'quotaAnno' | 'persona' | 'quota' | 'evento'
+export type Entita = 'sede' | 'tipo' | 'tipologia' | 'confezione' | 'unita' | 'stato' | 'tessera' | 'quotaAnno' | 'persona' | 'quota' | 'evento' | 'contatti'
 
 // ── Formato dell'archivio ────────────────────────────────────
 const DATA       = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -60,12 +60,23 @@ export const unitaArch = z.object({
 export const statoEventoArch = z.object({
   id: ID_COD, nome: riga(60, 1), colore: z.string().regex(/^#[0-9A-Fa-f]{6}$/), regola: z.enum(REGOLE_STATO), attivo: z.boolean(), ordine: z.number().int(),
 })
+// 26.12.15: modelli dei tracciati di esportazione (Parametri › Contatti), gli stessi di PUT /parametri/modelli-export
+export const modelloExportArch = z.object({
+  id: z.string().regex(/^[a-z0-9-]{1,40}$/), nome: z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f<>]*$/),
+  colonne: z.array(z.string().regex(/^[A-Za-z]{1,30}$/)).min(1).max(60),
+  solo: z.enum(['TUTTI', 'CONTATTABILI', 'WHATSAPP', 'ALIMENTARI']), formato: z.enum(['xlsx', 'csv']), separatore: z.enum([';', ',']),
+}).strict()
+// 26.12.15 (archivio v2): prefisso telefonico e modelli. Un archivio v1 non li ha.
+export const contattiParametriArch = z.object({
+  prefissoTel: z.string().regex(/^[1-9]\d{0,3}$/), modelliExport: z.array(modelloExportArch).max(30),
+})
 export const tabelleArch = z.object({
   tipi: z.array(tipoArch).max(200), tipologie: z.array(tipologiaArch).max(200), stati: z.array(statoEventoArch).max(100).optional(),
   confezioni: z.array(confezioneArch).max(200).optional(),
   unita: z.array(unitaArch).max(200).optional(),
   tessera: parametriTesseraSchema, extProssimo: z.number().int().min(1), famProssimo: z.number().int().min(1),
   quoteAnno: z.array(z.object({ anno: ANNO, importo: z.number().int().min(1).max(10_000_000) })).max(200),
+  contatti: contattiParametriArch.optional(),
 })
 // 0025: contatti e dati alimentari (un archivio della 26.10.29 non li ha)
 const ORIGINE_C = z.enum(ID_ORIGINI)
@@ -125,7 +136,9 @@ export const eventoArch = iniziativaSchema.extend({
   })).max(50_000),
 })
 export const archivioSchema = z.object({
-  formato: z.literal(FORMATO_ARCHIVIO), versione: z.literal(1), app: z.string().max(20), ambiente: z.string().max(80),
+  // v2 (26.12.15): porta anche prefisso telefonico e modelli. Si leggono v1 e v2; un PGS di prima
+  // rifiuta un v2 (versione sconosciuta) invece di perderne i campi in silenzio.
+  formato: z.literal(FORMATO_ARCHIVIO), versione: z.union([z.literal(1), z.literal(2)]), app: z.string().max(20), ambiente: z.string().max(80),
   esportato: z.string().max(40), sezioni: z.array(z.enum(SEZIONI)).max(5),
   sedi: z.array(sedeArch).max(500).optional(),
   tabelle: tabelleArch.optional(),
@@ -140,6 +153,7 @@ export type ConfezioneArch = z.infer<typeof confezioneArch>
 export type UnitaArch = z.infer<typeof unitaArch>
 export type StatoEventoArch = z.infer<typeof statoEventoArch>
 export type TabelleArch = z.infer<typeof tabelleArch>
+export type ContattiParametriArch = z.infer<typeof contattiParametriArch>
 export type PersonaArch = z.infer<typeof personaArch>
 export type QuotaArch = z.infer<typeof quotaArch>
 export type EventoArch = z.infer<typeof eventoArch>
@@ -221,7 +235,7 @@ export interface EsitoConfronto {
  * tutte le sezioni) e produce le variazioni delle sezioni scelte.
  * `matricolePgs`: le matricole dell'anagrafica PGS di qui.
  */
-export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione[], matricolePgs: Set<string>): EsitoConfronto {
+export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione[], matricolePgs: Set<string>, opz: { colonneElenco?: readonly string[] } = {}): EsitoConfronto {
   const vuole = (s: Sezione) => sezioni.includes(s) && src.sezioni.includes(s)
   const out: Variazione[] = []
 
@@ -314,6 +328,14 @@ export function confrontaArchivio(src: Archivio, dst: Archivio, sezioni: Sezione
       })
       // cambiare il formato della tessera cambia i numeri futuri: si guarda uno per uno
       if (campi.length) out.push({ sezione: 'tabelle', entita: 'tessera', chiave: 'tessera', tipo: 'MODIFICA', delicata: true, etichetta: 'Formato della tessera', campi, record: src.tabelle.tessera })
+    }
+    // 26.12.15: prefisso telefonico e modelli di esportazione (archivio v2)
+    if (src.tabelle.contatti && dst.tabelle?.contatti) {
+      const campi = campiDiversi(dst.tabelle.contatti, src.tabelle.contatti, { prefissoTel: 'Prefisso telefonico', modelliExport: 'Modelli di esportazione' })
+      const note = opz.colonneElenco ? new Set(opz.colonneElenco) : null
+      const ignote = note ? [...new Set(src.tabelle.contatti.modelliExport.flatMap(m => m.colonne).filter(c => !note.has(c)))] : []
+      for (const c of campi) if (c.campo === 'modelliExport' && ignote.length) c.blocco = `colonne che qui non esistono: ${ignote.slice(0, 5).join(', ')}`
+      if (campi.length) out.push({ sezione: 'tabelle', entita: 'contatti', chiave: 'contatti', tipo: 'MODIFICA', delicata: false, etichetta: 'Contatti · prefisso telefonico e modelli di esportazione', campi, record: src.tabelle.contatti })
     }
     for (const a of src.tabelle.quoteAnno) {
       const d = annoDst.get(a.anno)
@@ -877,7 +899,7 @@ export function conteggi(vs: Array<Pick<Variazione, 'sezione' | 'tipo'>>): Recor
 // ── Dallo stato del db al formato dell'archivio ──────────────
 export function archivioDaStato(st: CralStato, meta: { app: string; ambiente: string; esportato: string }, sezioni: readonly Sezione[]): Archivio {
   const ha = (s: Sezione) => sezioni.includes(s)
-  const a: Archivio = { formato: FORMATO_ARCHIVIO, versione: 1, ...meta, sezioni: [...sezioni] }
+  const a: Archivio = { formato: FORMATO_ARCHIVIO, versione: 2, ...meta, sezioni: [...sezioni] }
   if (ha('sedi')) a.sedi = st.sedi.map(s => ({ id: s.id, nome: s.nome, attiva: s.attiva, ordine: s.ordine }))
   if (ha('tabelle')) a.tabelle = {
     tipi: st.tipi.map(t => ({ id: t.id, nome: t.nome, colore: t.colore, pagamento: t.pagamento, modo: t.modo as TipoArch['modo'], attivo: t.attivo, ordine: t.ordine })),
@@ -887,6 +909,7 @@ export function archivioDaStato(st: CralStato, meta: { app: string; ambiente: st
     unita: st.unita.map(t => ({ id: t.id, nome: t.nome, simbolo: t.simbolo, grandezza: t.grandezza, fattore: t.fattore, decimali: t.decimali, confezionabile: t.confezionabile, attiva: t.attiva, ordine: t.ordine })),
     tessera: st.parametri.tessera, extProssimo: st.parametri.extProssimo, famProssimo: st.parametri.famProssimo,
     quoteAnno: st.quoteAnno.map(q => ({ anno: q.anno, importo: q.importo })),
+    contatti: { prefissoTel: st.parametri.prefissoTel, modelliExport: st.parametri.modelliExport.map(m => ({ ...m, colonne: [...m.colonne] })) },
   }
   if (ha('soci')) a.soci = st.soci.map(personaDaRiga)
   if (ha('quote')) a.quote = Object.entries(st.quote).flatMap(([anno, perSocio]) =>

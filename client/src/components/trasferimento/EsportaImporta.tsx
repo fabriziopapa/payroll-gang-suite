@@ -9,7 +9,8 @@
 // IMPORTA: il file si carica a pezzi, il server lo apre con la frase,
 // verifica che sia integro e che lo schema del database sia lo stesso, e
 // prepara un lotto da validare nel modulo CRAL (confronto campo per campo,
-// Prova). Da qui non si scrive mai nei dati.
+// Prova, Applica tutto: una transazione sola, tutto o niente — 26.12.15).
+// Da qui non si scrive mai nei dati.
 // ============================================================
 
 import { useEffect, useRef, useState } from 'react'
@@ -197,7 +198,7 @@ export default function EsportaImporta() {
       {/* ── IMPORTA ─────────────────────────────────────────── */}
       <section className={card}>
         <h3 className="text-sm font-semibold text-white mb-1">Importa da un file cifrato</h3>
-        <p className="text-xs text-slate-500 mb-3">Da qui non si scrive nei dati. Il server apre il file, lo verifica e prepara un lotto: il confronto campo per campo, l'accettazione e la Prova si fanno nel modulo CRAL, in «Da validare». Niente si cancella in arrivo e un valore vuoto non svuota.</p>
+        <p className="text-xs text-slate-500 mb-3">Da qui non si scrive nei dati. Il server apre il file, lo verifica e prepara un lotto: il confronto campo per campo, l'accettazione, la Prova e l'applicazione per intero si fanno nel modulo CRAL, in «Da validare». Niente si cancella in arrivo e un valore vuoto non svuota.</p>
 
         {!lotto && <>
           <div className="flex flex-wrap items-center gap-3">
@@ -239,7 +240,7 @@ export default function EsportaImporta() {
         {lotto && (
           <div className="mt-2 rounded-lg border border-emerald-800 bg-emerald-950/20 p-4">
             <p className="text-sm text-emerald-200 font-medium">{lotto.variazioni ? `Confronto pronto: ${lotto.variazioni} variazioni da validare.` : 'Confronto pronto: nessuna differenza con i dati di qui.'}</p>
-            <p className="text-xs text-slate-400 mt-1">Il lotto è nel modulo CRAL, scheda «Da validare». Lì si accetta o si scarta ogni variazione, anche un campo alla volta, e con «Prova» il server applica davvero le accettate e poi annulla, per dire in anticipo che cosa succederebbe. L'applicazione vera arriva col prossimo rilascio.</p>
+            <p className="text-xs text-slate-400 mt-1">Il lotto è nel modulo CRAL, scheda «Da validare». Lì si accetta o si scarta ogni variazione, anche un campo alla volta; con «Prova» il server applica davvero le accettate e poi annulla, per dire in anticipo che cosa succederebbe; con «Applica tutto» (codice OTP nuovo) scrive tutto in una sola transazione, o niente se anche una sola cosa non torna.</p>
             <div className="flex gap-2 mt-3">
               <button type="button" className={btn} onClick={() => navigate('cral')}>Vai al modulo CRAL</button>
               <button type="button" className={btn2} onClick={() => azzera()}>Importa un altro file</button>

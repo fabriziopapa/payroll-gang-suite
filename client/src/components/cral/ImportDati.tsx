@@ -340,26 +340,18 @@ const contaSez = (a: ArchivioTestata, s: SezioneLotto): number =>
   s === 'tabelle' ? (a.tabelle?.tipi?.length ?? 0) + (a.tabelle?.tipologie?.length ?? 0) + (a.tabelle?.quoteAnno?.length ?? 0) + (a.tabelle ? 1 : 0)
     : (a[s] as unknown[] | undefined)?.length ?? 0
 
+/**
+ * 26.12.15 — L'archivio in chiaro non si esporta piu': fra produzione e
+ * pre-produzione si passa dal file cifrato (Impostazioni › Esporta e importa),
+ * che si applica per intero in una sola transazione. Qui resta solo il
+ * caricamento dei vecchi .json, per non lasciare orfani quelli gia' esportati.
+ */
 export function EsportaArchivio() {
-  const [sez, setSez] = useState<Set<SezioneLotto>>(new Set(SEZ))
-  const [occupato, setOccupato] = useState(false)
-  async function esporta() {
-    setOccupato(true)
-    try {
-      const a = await cralApi.esportaArchivio(SEZ.filter(s => sez.has(s)))
-      scarica(nomeFile('cral-archivio', a.ambiente, 'json'), new Blob([JSON.stringify(a)], { type: 'application/json' }))
-      avviso(`Archivio esportato: ${a.soci?.length ?? 0} persone, ${a.eventi?.length ?? 0} eventi. Contiene dati personali: tienilo fuori dalla cartella del repository e cancellalo dopo l'uso.`, 'warning')
-    } catch (e) { avviso(messaggioErrore(e), 'error') } finally { setOccupato(false) }
-  }
   return (
-    <div className={`${cardCls} p-5 flex flex-col gap-3`}>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="w-10 h-10 rounded-lg bg-indigo-600/20 text-indigo-400 flex items-center justify-center shrink-0"><Ico d={D.download} cls="w-5 h-5" /></div>
-        <div className="flex-1 min-w-[240px]"><p className="text-white font-medium">Esporta l'archivio CRAL di questo ambiente</p>
-          <p className="text-xs text-slate-500 mt-0.5 max-w-[80ch]">Un file da caricare in un altro ambiente (produzione ↔ pre-produzione) con «Carica un archivio». I dati personali viaggiano così come sono: l'export resta nell'audit (chi, quando, quanti record).</p></div>
-        <button className={btnPrimario} disabled={occupato || !sez.size} onClick={() => void esporta()}><Ico d={D.download} />Esporta archivio</button>
-      </div>
-      <div className="flex flex-wrap gap-3">{SEZ.map(s => <label key={s} className="inline-flex items-center gap-1.5 text-sm text-slate-300"><input type="checkbox" className="accent-indigo-500" checked={sez.has(s)} onChange={() => setSez(x => { const n = new Set(x); if (n.has(s)) n.delete(s); else n.add(s); return n })} />{NOMI_SEZIONI[s]}</label>)}</div>
+    <div className={`${cardCls} p-5 flex flex-wrap items-start gap-3`}>
+      <div className="w-10 h-10 rounded-lg bg-indigo-600/20 text-indigo-400 flex items-center justify-center shrink-0"><Ico d={D.download} cls="w-5 h-5" /></div>
+      <div className="flex-1 min-w-[240px]"><p className="text-white font-medium">Portare il CRAL in un altro ambiente</p>
+        <p className="text-xs text-slate-400 mt-0.5 max-w-[80ch]">Si fa da <b className="text-slate-200">Impostazioni › Esporta e importa</b>: un file cifrato (.pgsx) con codice OTP, che nell'altro ambiente diventa un lotto da validare e si applica per intero, tutto o niente. L'export in chiaro (.json) non c'è più perché i dati personali viaggiavano leggibili.</p></div>
     </div>
   )
 }
@@ -404,7 +396,7 @@ export function ImportArchivio() {
           onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void apri(f) }}
           className="flex flex-col sm:flex-row sm:items-center gap-4 border-2 border-dashed rounded-xl px-5 py-5 cursor-pointer border-slate-700 hover:border-indigo-500">
           <div className="w-10 h-10 rounded-lg bg-violet-600/20 text-violet-300 flex items-center justify-center shrink-0"><Ico d={D.upload} cls="w-5 h-5" /></div>
-          <div className="min-w-0 flex-1"><p className="text-sm font-medium text-white">Carica un archivio esportato da un altro ambiente (.json)</p>
+          <div className="min-w-0 flex-1"><p className="text-sm font-medium text-white">Carica un vecchio archivio in chiaro (.json)</p>
             <p className="text-xs text-slate-500 mt-0.5">Scegli le sezioni: il server le confronta con i dati di qui e prepara un lotto da validare. Niente si cancella in arrivo, un valore vuoto non svuota, cambi di stato e nuovi ID si confermano uno per uno.</p></div>
           <input ref={inp} type="file" accept=".json,application/json" className="sr-only" onChange={e => { const f = e.target.files?.[0]; if (f) void apri(f); e.target.value = '' }} />
         </div>

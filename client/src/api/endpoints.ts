@@ -5,7 +5,7 @@
 import { apiFetch } from './client'
 import type { AppSettings, VoceConfig } from '../types'
 import type {
-  AnagraficaPgs, ArchivioTestata, Carico, EsitoProva, Iniziativa, Legame, Lotto, ModelloExport, ParametriTessera, PatchScelta, Persona, QuotaSocio, Richiesta,
+  AnagraficaPgs, Carico, EsitoApplicaIntero, EsitoProva, Iniziativa, Legame, Lotto, ModelloExport, ParametriTessera, PatchScelta, Persona, QuotaSocio, Richiesta,
   RegolaStato, ScontoPers, Sede, SezioneLotto, StatoApi, StatoEvento, TipoConfezione, TipoEvento, Tipologia, UnitaMisura, Variazione,
 } from '../components/cral/tipi'
 
@@ -1363,20 +1363,21 @@ export const cralApi = {
   modello: (b: { tracciato: 'T1' | 'T2' | 'T3' | 'T4' | 'T5' | 'T6' | 'T7' | 'T7V' | 'T8'; iniziativa?: string; ids?: string[]; anno?: number }) =>
     apiFetch<{ file: string; base64: string }>('/cral/export/modello', corpo('POST', b), 60_000),
   esportaSoci: (ids: string[]) => apiFetch<{ ambiente: string; base64: string }>('/cral/export/soci', corpo('POST', { ids }), 60_000),
-  esportaArchivio: (sezioni: SezioneLotto[]) => apiFetch<ArchivioTestata>(`/cral/export/archivio?sezioni=${enc(sezioni.join(','))}`, undefined, 120_000),
   lotti: () => apiFetch<{ lotti: Lotto[] }>('/cral/lotti'),
-  lotto: (id: string) => apiFetch<{ lotto: Lotto; variazioni: Variazione[] }>(`/cral/lotti/${enc(id)}`, undefined, 60_000),
+  lotto: (id: string) => apiFetch<{ lotto: Lotto; variazioni: Variazione[]; vuote?: SezioneLotto[] }>(`/cral/lotti/${enc(id)}`, undefined, 60_000),
   lottoArchivio: (file: string, sezioni: SezioneLotto[], archivio: unknown) =>
     apiFetch<{ id: string; variazioni: number }>('/cral/lotti/archivio', corpo('POST', { file, sezioni, archivio }), 180_000),
   lottoT7: (file: string, righe: CralRigaT7[]) => apiFetch<{ id: string | null; variazioni: number }>('/cral/lotti/t7', corpo('POST', { file, righe }), 120_000),
   esportaQuote: (anno: number, ids: string[]) => apiFetch<{ ambiente: string; base64: string }>('/cral/export/quote', corpo('POST', { anno, ids }), 60_000),
   lottoT6: (file: string, righe: CralRigaT6[]) => apiFetch<{ id: string | null; variazioni: number }>('/cral/lotti/t6', corpo('POST', { file, righe }), 120_000),
-  decidi: (id: string, b: { voci?: Array<{ id: number; esito: 'ACCETTATA' | 'SCARTATA' | 'ATTESA'; accettati?: string[] }>; sezione?: SezioneLotto; azione?: 'accettaTutte' | 'scartaTutte' | 'azzera' }) =>
+  decidi: (id: string, b: { voci?: Array<{ id: number; esito: 'ACCETTATA' | 'SCARTATA' | 'ATTESA'; accettati?: string[] }>; sezione?: SezioneLotto; azione?: 'accettaTutte' | 'accettaTutteComprese' | 'scartaTutte' | 'azzera' }) =>
     apiFetch<{ fatte: number }>(`/cral/lotti/${enc(id)}`, corpo('PATCH', b), 60_000),
   applicaLotto: (id: string) => apiFetch<{ esito: { applicate: number; errori: number; campiSaltati: number; chiuso: boolean } }>(`/cral/lotti/${enc(id)}/applica`, corpo('POST', {}), 300_000),
   scartaLotto: (id: string) => apiFetch<{ ok: true }>(`/cral/lotti/${enc(id)}/scarta`, corpo('POST', {})),
   /** Applica e annulla: dice cosa succederebbe, senza scrivere nulla. */
   provaLotto: (id: string) => apiFetch<{ esito: EsitoProva }>(`/cral/lotti/${enc(id)}/prova`, corpo('POST', {}), 55_000),
+  /** 26.12.15 — Lotto da file cifrato: applica per intero, tutto o niente (codice OTP nuovo). */
+  applicaLottoIntero: (id: string, otp: string) => apiFetch<{ esito: EsitoApplicaIntero }>(`/cral/lotti/${enc(id)}/applica-intero`, corpo('POST', { otp }), 55_000),
   riammetti: (id: string) => apiFetch<{ socio: Persona }>(`/cral/soci/${enc(id)}/riammetti`, corpo('POST', {})),
   collega: (id: string, matricola: string) => apiFetch<{ socio: Persona }>(`/cral/soci/${enc(id)}/collega`, corpo('POST', { matricola })),
   sposta: (ids: string[], sede: string | null) => apiFetch<{ fatte: number }>('/cral/soci/sposta', corpo('POST', { ids, sede })),

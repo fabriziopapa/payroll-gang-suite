@@ -69,7 +69,8 @@ import { leggiFogli, MAX_BYTE_FILE } from '../services/cral/fogli.js'
 import { MODALITA_MODELLO, TRACCIATI_MODELLO, costruisciModello, scriviModello } from '../services/cral/modelli.js'
 import { COLONNE_ELENCO, elencoSoci, foglioQuote, foglioSoci, type ColonnaElenco } from '../services/cral/esporta.js'
 import {
-  SEZIONI, archivioDaStato, archivioSchema, confrontaArchivio, confrontaT6, confrontaT7, conteggi, personaDaRiga, rigaT6Schema, rigaT7Schema, type Sezione,
+  SEZIONI, archivioSchema, confrontaArchivio, confrontaT6, confrontaT7, conteggi, modelloExportArch, personaDaRiga, rigaT6Schema, rigaT7Schema, type Sezione,
+  archivioDaStato,
 } from '../lib/cralLotti.js'
 import { readFileSync } from 'node:fs'
 import { PgAnagraficheRepository } from '../db/repositories/PgAnagraficheRepository.js'
@@ -103,11 +104,8 @@ const ALIMENTARI = z.object({
   consenso: z.boolean().optional(), consensoIl: DATA.nullable().optional(), esigenze: z.array(z.enum(ID_ESIGENZE)).max(10).optional(),
   allergie: z.string().trim().max(300).regex(/^[^\u0000-\u001f]*$/).optional(),
 }).strict()
-const MODELLO_EXPORT = z.object({
-  id: z.string().regex(/^[a-z0-9-]{1,40}$/), nome: z.string().trim().min(1).max(60).regex(/^[^\u0000-\u001f<>]*$/),
-  colonne: z.array(z.string().regex(/^[A-Za-z]{1,30}$/)).min(1).max(60),
-  solo: z.enum(['TUTTI', 'CONTATTABILI', 'WHATSAPP', 'ALIMENTARI']), formato: z.enum(['xlsx', 'csv']), separatore: z.enum([';', ',']),
-}).strict()
+// 26.12.15: lo stesso schema dell'archivio v2 (lib/cralLotti.ts)
+const MODELLO_EXPORT = modelloExportArch
 const ANNO       = z.coerce.number().int().min(2000).max(2100)
 const MAX_IDS    = 5000
 
@@ -117,6 +115,7 @@ const STATO_HTTP: Record<CralErrore, number> = {
   LOTTO_NON_TROVATO: 404, LOTTO_CHIUSO: 409, LOTTO_SOLO_PROVA: 409, OCCUPATO: 409,
   TELEFONO_NON_VALIDO: 400, TELEFONO_MANCANTE: 400, CONSENSO_REVOCATO: 409, DATA_NON_VALIDA: 400,
   STATO_SCONOSCIUTO: 400, EVENTO_NON_TROVATO: 404,
+  SOLO_FILE_CIFRATO: 409, LOTTO_DA_DECIDERE: 409, NIENTE_DA_APPLICARE: 409, DESTINAZIONE_NON_VUOTA: 409,
 }
 const eErrore = (x: unknown): x is CralErrore => typeof x === 'string' && x in STATO_HTTP
 
@@ -561,16 +560,11 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ambiente: ambienteDi(request), base64: foglioQuote(b.anno, imp, righe).toString('base64') })
   })
 
-  app.get('/export/archivio', admin, async (request, reply) => {
-    const q = z.object({ sezioni: z.string().max(100).default(SEZIONI.join(',')) }).parse(request.query)
-    const sezioni = [...new Set(q.sezioni.split(',').map(x => x.trim()))].filter((x): x is Sezione => (SEZIONI as readonly string[]).includes(x))
-    if (!sezioni.length) return reply.code(400).send({ error: 'NESSUNA_SEZIONE' })
-    const a = archivioDaStato(await repo.stato(), { app: VERSIONE, ambiente: ambienteDi(request), esportato: new Date().toISOString() }, sezioni)
-    await audit(request, 'CRAL_EXPORT_ARCHIVIO', undefined, {
-      ambiente: a.ambiente, sezioni, sedi: a.sedi?.length ?? 0, soci: a.soci?.length ?? 0, quote: a.quote?.length ?? 0, eventi: a.eventi?.length ?? 0,
-    })
-    return reply.send(a)
-  })
+  // 26.12.15: l'archivio in chiaro non si esporta piu' (dati personali in un JSON non cifrato).
+  // Fra ambienti si usa Impostazioni › Esporta e importa (file cifrato .pgsx, applicazione tutto o
+  // niente). Un archivio esportato prima si importa ancora (POST /lotti/archivio).
+  app.get('/export/archivio', admin, async (_request, reply) =>
+    reply.code(410).send({ error: 'EXPORT_IN_CHIARO_DISATTIVATO' }))
 
   // ── Lotti di variazioni da validare ───────────────────────
   app.post('/lotti/archivio', { ...admin, bodyLimit: MAX_BYTE_ARCHIVIO }, async (request, reply) => {
@@ -585,7 +579,7 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     if (!sezioni.length) return reply.code(400).send({ error: 'NESSUNA_SEZIONE' })
     const dst = archivioDaStato(await repo.stato(), { app: VERSIONE, ambiente: ambienteDi(request), esportato: '' }, SEZIONI)
     const matricole = new Set((await repo.anagrafica()).map(a => a.matricola))
-    const { variazioni, daRimappare } = confrontaArchivio(src, dst, sezioni, matricole)
+    const { variazioni, daRimappare } = confrontaArchivio(src, dst, sezioni, matricole, { colonneElenco: COLONNE_ELENCO.map(c => c.id) })
     const riepilogo = { variazioni: conteggi(variazioni), app: src.app, stessoAmbiente: src.ambiente === ambienteDi(request), daRimappare }
     const id = await repo.creaLotto({ origine: 'ARCHIVIO', file: b.file, ambiente: src.ambiente, esportato: src.esportato || null, sezioni, riepilogo }, variazioni, uid(request))
     await audit(request, 'CRAL_LOTTO_ARCHIVIO', id, { file: b.file, ambiente: src.ambiente, sezioni, variazioni: conteggi(variazioni) })
@@ -632,10 +626,12 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: UUID }).parse(request.params)
     const b = z.object({
       voci: z.array(z.object({ id: z.number().int().positive(), esito: z.enum(['ACCETTATA', 'SCARTATA', 'ATTESA']), accettati: z.array(z.string().max(40)).max(40).optional() })).max(200_000).optional(),
-      sezione: z.enum(SEZIONI).optional(), azione: z.enum(['accettaTutte', 'scartaTutte', 'azzera']).optional(),
+      sezione: z.enum(SEZIONI).optional(), azione: z.enum(['accettaTutte', 'accettaTutteComprese', 'scartaTutte', 'azzera']).optional(),
     }).parse(request.body)
     const r = await repo.decidiVariazioni(id, b)
     if (eErrore(r)) return errore(reply, r)
+    // primo popolamento: chi ha accettato in blocco anche le delicate resta scritto
+    if (b.azione === 'accettaTutteComprese') await audit(request, 'CRAL_LOTTO_ACCETTA_COMPRESE', id, { sezione: b.sezione, variazioni: r })
     return reply.send({ fatte: r })
   })
 
@@ -644,6 +640,32 @@ export async function cralRoutes(app: FastifyInstance): Promise<void> {
     const r = await repo.applicaLotto(id, uid(request))
     if (eErrore(r)) return errore(reply, r)
     await audit(request, 'CRAL_LOTTO_APPLICATO', id, { ...r })
+    return reply.send({ esito: r })
+  })
+
+  // 26.12.15 — Applica per intero un lotto da file cifrato: tutto o niente, con un codice OTP nuovo.
+  // L'audit dell'applicazione riuscita e' scritto dal repository nella stessa transazione dei dati.
+  app.post('/lotti/:id/applica-intero', admin, async (request, reply) => {
+    const { id } = z.object({ id: UUID }).parse(request.params)
+    const b = z.object({ otp: z.string().regex(/^\d{6}$/) }).strict().parse(request.body)
+    const u = request.user!
+    try { await app.authService.confermaOtp(u.id, u.username, b.otp, clientIp(request), 'CRAL_LOTTO_APPLICA_INTERO') }
+    catch (e) {
+      const codice = e instanceof Error ? e.message : ''
+      // mai 401: il client lo prenderebbe per un token scaduto
+      if (codice === 'ACCOUNT_LOCKED') return reply.code(423).send({ error: 'ACCOUNT_LOCKED' })
+      if (codice === 'OTP_NON_VALIDO') return reply.code(403).send({ error: 'OTP_NON_VALIDO' })
+      throw e
+    }
+    const r = await repo.applicaLottoIntero(id, uid(request), clientIp(request))
+    if (eErrore(r)) return errore(reply, r)
+    if (!r.applicato) {
+      await audit(request, 'CRAL_LOTTO_APPLICA_ANNULLATA', id, {
+        accettate: r.accettate, applicate: r.applicate, problemi: r.problemi.length,
+        integrita: r.integrita.filter(c => !c.ok).map(c => c.controllo), quadratura: r.quadratura.filter(q => !q.ok).map(q => q.tabella),
+      })
+    }
+    // 200 in entrambi i casi: la richiesta e' andata, l'esito dice se e' stato applicato o annullato tutto
     return reply.send({ esito: r })
   })
 

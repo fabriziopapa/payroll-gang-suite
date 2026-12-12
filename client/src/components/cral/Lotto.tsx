@@ -7,15 +7,20 @@
 // alla volta) e poi si applica. Le variazioni delicate (cambi di stato,
 // nuovi ID, avvisi) non entrano in «accetta tutte»: si confermano una per
 // una. Le bloccate non si possono accettare.
+//
+// 26.12.15 — Un lotto arrivato da file cifrato (.pgsx) si applica solo PER
+// INTERO, in una sola transazione: o passa tutto (variazioni, controlli di
+// integrita', quadratura delle righe) o non cambia nulla. Se qui una sezione
+// e' vuota (primo popolamento) si possono accettare in blocco anche le delicate.
 // ============================================================
 
 import { mostraTelefono, nomiEsigenze, riassuntoAlimentari, riassuntoContatti, type Alimentari, type Contatti } from './contatti'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { cralApi } from '../../api/endpoints'
-import type { Db, EsitoProva, Lotto, SezioneLotto, Variazione } from './tipi'
+import type { Db, EsitoApplicaIntero, EsitoProva, Lotto, SezioneLotto, Variazione } from './tipi'
 import { MESI, MODI_QUOTA, STATI, TIPOLOGIE, fmtData, fmtEuro, nomeDi, sedeNome } from './logica'
 import {
-  Conferma, D, Ico, Pill, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario, cardCls, chipCls, etichettaCls,
+  Conferma, D, Ico, Modale, Pill, avviso, btnPiccolo, btnPiccoloSec, btnPrimario, btnSecondario, cardCls, chipCls, etichettaCls,
   messaggioErrore, useCral, type Tono, Scorrevole
 } from './ui'
 
@@ -67,6 +72,9 @@ export function fmtValore(db: Db, campo: string, v: unknown): string {
   if (campo === 'mesi' && Array.isArray(v)) { const m = (v as boolean[]).flatMap((x, k) => (x ? [MESI[k]] : [])); return m.length ? m.join(' ') : 'nessuno' }
   if (campo === 'importo') return fmtEuro(Number(v))
   if (campo === 'quota') return fmtEuro(Number(v))
+  // 26.12.15: Parametri dei contatti nell'archivio v2
+  if (campo === 'prefissoTel') return `+${String(v)}`
+  if (campo === 'modelliExport' && Array.isArray(v)) return (v as Array<{ nome: string; colonne: string[] }>).map(m => `${m.nome} (${m.colonne.length} colonne)`).join(', ') || 'nessuno'
   if (campo === 'legami' && Array.isArray(v)) return (v as Array<{ socio: string }>).map(l => nomeDi(db, l.socio)).join(', ')
   if (campo === 'storicoTessere' && Array.isArray(v)) return (v as Array<{ tessera: string }>).map(t => t.tessera).join(', ')
   if (typeof v === 'boolean') return v ? 'Sì' : 'No'
@@ -75,19 +83,35 @@ export function fmtValore(db: Db, campo: string, v: unknown): string {
   return String(v)
 }
 
+/** 26.12.15: nomi delle tabelle nella quadratura. */
+const TABELLE: Record<string, string> = {
+  cral_sedi: 'Sedi', cral_tipi: 'Tipi di evento', cral_tipologie_prodotto: 'Tipologie di prodotto', cral_confezioni: 'Confezioni', cral_unita: 'Unità',
+  cral_stati_evento: 'Stati degli eventi', cral_quote_anno: 'Importi della quota', cral_soci: 'Soci e familiari', cral_quote: 'Quote associative', cral_iniziative: 'Eventi',
+}
+const ERRORI_APPLICA: Record<string, string> = {
+  OTP_NON_VALIDO: 'Codice non valido. Il codice usato per entrare non vale una seconda volta: aspetta il successivo.',
+  ACCOUNT_LOCKED: 'Troppi codici sbagliati: account bloccato per 15 minuti.',
+  LOTTO_DA_DECIDERE: 'Ci sono ancora variazioni da decidere: accettale o scartale tutte.',
+  NIENTE_DA_APPLICARE: 'Nessuna variazione accettata.',
+  OCCUPATO: 'Un collega sta lavorando sul CRAL in questo momento: riprova fra poco. Non è cambiato nulla.',
+}
+
 /** Campi accettabili di una variazione (non bloccati). */
 const liberi = (v: Variazione) => v.campi.filter(c => !c.blocco).map(c => c.campo)
 const accettabile = (v: Variazione) => !v.bloccata && (v.tipo !== 'MODIFICA' || liberi(v).length > 0)
 
 export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void }) {
   const { db, ricarica } = useCral()
-  const [dati, setDati] = useState<{ lotto: Lotto; variazioni: Variazione[] } | null>(null)
+  const [dati, setDati] = useState<{ lotto: Lotto; variazioni: Variazione[]; vuote?: SezioneLotto[] } | null>(null)
   const [sez, setSez] = useState<SezioneLotto | null>(null)
   const [filtro, setFiltro] = useState<string>('')
   const [quanti, setQuanti] = useState(PASSO)
   const [occupato, setOccupato] = useState(false)
   const [scarta, setScarta] = useState(false)
   const [prova, setProva] = useState<EsitoProva | null>(null)
+  const [intero, setIntero] = useState(false)
+  const [esitoIntero, setEsitoIntero] = useState<EsitoApplicaIntero | null>(null)
+  const [comprese, setComprese] = useState(false)
   const carica = useCallback(async () => {
     try { setDati(await cralApi.lotto(id)) } catch (e) { avviso(messaggioErrore(e), 'error') }
   }, [id])
@@ -110,6 +134,11 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
   const visibili = diSez.filter(f[2])
   const accettate = vs.filter(v => v.esito === 'ACCETTATA').length
   const attesa = vs.filter(v => v.esito === 'ATTESA').length
+  /** Per l'applicazione per intero contano solo quelle accettabili: le bloccate restano fuori da sole. */
+  const daDecidere = vs.filter(v => v.esito === 'ATTESA' && !v.bloccata).length
+  const pgsx = lotto.origine === 'PGSX'
+  const sezVuota = pgsx && !!corrente && (dati.vuote ?? []).includes(corrente)
+  const delicateInAttesa = diSez.filter(v => v.esito === 'ATTESA' && v.delicata && !v.bloccata).length
 
   /** Decisione su una variazione: subito a video, poi sul server. */
   async function decidi(v: Variazione, esito: 'ACCETTATA' | 'SCARTATA' | 'ATTESA', campi?: string[]) {
@@ -120,13 +149,13 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
     try { await cralApi.decidi(id, { voci: [{ id: v.id, esito: finale, ...(finale === 'ACCETTATA' ? { accettati: acc } : {}) }] }) }
     catch (e) { avviso(messaggioErrore(e), 'error'); void carica() }
   }
-  async function inBlocco(azione: 'accettaTutte' | 'scartaTutte' | 'azzera') {
+  async function inBlocco(azione: 'accettaTutte' | 'accettaTutteComprese' | 'scartaTutte' | 'azzera') {
     if (!corrente) return
-    setOccupato(true); setProva(null)
+    setOccupato(true); setProva(null); setEsitoIntero(null)
     try {
       const r = await cralApi.decidi(id, { sezione: corrente, azione })
       await carica()
-      avviso(azione === 'accettaTutte' ? `${r.fatte} ${r.fatte === 1 ? 'variazione accettata' : 'variazioni accettate'}${diSez.some(v => v.esito === 'ATTESA' && v.delicata) ? ' · le delicate restano da guardare una per una' : ''}` : `${r.fatte} variazioni aggiornate`, 'info')
+      avviso(azione === 'accettaTutteComprese' ? `${r.fatte} ${r.fatte === 1 ? 'variazione accettata' : 'variazioni accettate'}, delicate comprese` : azione === 'accettaTutte' ? `${r.fatte} ${r.fatte === 1 ? 'variazione accettata' : 'variazioni accettate'}${diSez.some(v => v.esito === 'ATTESA' && v.delicata) ? ' · le delicate restano da guardare una per una' : ''}` : `${r.fatte} variazioni aggiornate`, 'info')
     } catch (e) { avviso(messaggioErrore(e), 'error') }
     setOccupato(false)
   }
@@ -136,9 +165,30 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
     try {
       const { esito } = await cralApi.provaLotto(id)
       setProva(esito)
-      avviso(esito.pulita ? `Prova riuscita: ${esito.applicabili} variazioni passano per intero. Nulla è stato scritto.` : `Prova con problemi: ${esito.problemi.length} variazioni non passano per intero. Nulla è stato scritto.`, esito.pulita ? 'success' : 'warning')
+      const peggiora = esito.integrita.filter(c => !c.ok).length
+      avviso(esito.pulita ? `Prova riuscita: ${esito.applicabili} variazioni passano per intero. Nulla è stato scritto.`
+        : `Prova con problemi: ${[esito.problemi.length ? `${esito.problemi.length} variazioni non passano per intero` : '', peggiora ? `${peggiora === 1 ? 'un controllo di integrità peggiora' : `${peggiora} controlli di integrità peggiorano`}` : ''].filter(Boolean).join(' e ')}. Nulla è stato scritto.`, esito.pulita ? 'success' : 'warning')
     } catch (e) { avviso(messaggioErrore(e), 'error') }
     setOccupato(false)
+  }
+  /** 26.12.15: tutto o niente. 200 anche se annullato: l'esito dice cosa e' successo. */
+  async function applicaIntero(otp: string): Promise<boolean> {
+    setOccupato(true); setProva(null)
+    try {
+      const { esito } = await cralApi.applicaLottoIntero(id, otp)
+      setEsitoIntero(esito)
+      if (esito.applicato) {
+        await Promise.all([carica(), ricarica()])
+        avviso(`Applicato per intero: ${esito.applicate} variazioni. Lotto chiuso.`, 'success')
+      } else avviso('Applicazione annullata per intero: nel database non è cambiato nulla. Vedi il dettaglio.', 'warning')
+      setOccupato(false)
+      return true
+    } catch (e) {
+      const c = (e as { code?: string })?.code
+      avviso(c && ERRORI_APPLICA[c] ? ERRORI_APPLICA[c] : messaggioErrore(e), 'error')
+      setOccupato(false)
+      return c !== 'OTP_NON_VALIDO'
+    }
   }
   async function applica() {
     setOccupato(true); setProva(null)
@@ -162,12 +212,14 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
             Caricato il {fmtData(lotto.creatoIl)}{lotto.creatoDa ? ` da ${lotto.creatoDa}` : ''}{lotto.esportato ? ` · esportato il ${fmtData(lotto.esportato)}` : ''}
             {lotto.stato !== 'APERTO' && ` · ${lotto.stato === 'CHIUSO' ? 'chiuso' : 'scartato'} il ${fmtData(lotto.chiusoIl)}${lotto.chiusoDa ? ` da ${lotto.chiusoDa}` : ''}`}</p>
           {lotto.riepilogo['stessoAmbiente'] === true && <p className="text-xs text-amber-400 mt-1">L'archivio viene da questo stesso ambiente: le differenze sono le modifiche fatte dopo l'export.</p>}
-          {aperto && lotto.origine === 'PGSX' && <p className="text-xs text-slate-400 mt-1">Arrivato da un file cifrato: si applica solo per intero, tutto o niente. In questa versione si confronta, si accetta e si prova; l'applicazione arriva col prossimo rilascio.</p>}
+          {aperto && pgsx && <p className="text-xs text-slate-400 mt-1 max-w-[80ch]">Arrivato da un file cifrato: si applica solo per intero, in una sola transazione. O passano tutte le variazioni accettate, i controlli di integrità e la quadratura delle righe, o non cambia nulla. Prima si decide tutto (le bloccate restano fuori), poi «Prova», poi «Applica tutto» con un codice OTP nuovo.</p>}
         </div>
         {aperto && <div className="flex flex-wrap gap-2">
           <button className={btnSecondario} disabled={occupato} onClick={() => setScarta(true)}>Scarta il lotto</button>
           <button className={btnSecondario} disabled={occupato || !accettate} onClick={() => void provaLotto()} title="Applica davvero le accettate e poi annulla tutto: dice cosa succederebbe, senza scrivere nulla">{occupato ? 'Attendi…' : `Prova (${accettate})`}</button>
-          {lotto.origine !== 'PGSX' && <button className={btnPrimario} disabled={occupato || !accettate} onClick={() => void applica()}><Ico d={D.check} />Applica le accettate ({accettate})</button>}
+          {!pgsx && <button className={btnPrimario} disabled={occupato || !accettate} onClick={() => void applica()}><Ico d={D.check} />Applica le accettate ({accettate})</button>}
+          {pgsx && <button className={btnPrimario} disabled={occupato || !accettate || daDecidere > 0} onClick={() => setIntero(true)}
+            title={daDecidere ? `${daDecidere} variazioni ancora da decidere` : 'Tutto o niente, con un codice OTP nuovo'}><Ico d={D.check} />Applica tutto ({accettate})</button>}
         </div>}
       </div>
 
@@ -180,10 +232,10 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
         </div>
         {prova.problemi.length > 0 && <ul className="mt-3 space-y-1 text-xs">{prova.problemi.slice(0, 200).map(p => <li key={p.id} className="text-slate-300"><span className="text-slate-500">{NOMI_SEZIONI[p.sezione as SezioneLotto] ?? p.sezione} · </span>{p.etichetta}<span className="text-amber-300"> — {p.motivo || 'non applicabile'}</span></li>)}
           {prova.problemi.length > 200 && <li className="text-slate-500">… e altre {prova.problemi.length - 200}</li>}</ul>}
-        <table className="mt-3 text-xs w-full"><tbody>{prova.integrita.map(c => <tr key={c.controllo} className="border-t border-slate-800">
-          <td className="py-1.5 pr-3 text-slate-300">{c.controllo}</td><td className="py-1.5 pr-3 text-slate-400 tabular-nums whitespace-nowrap">prima {c.prima} · dopo {c.dopo}</td>
-          <td className="py-1.5 text-right"><Pill tono={c.ok ? 'ok' : 'err'}>{c.ok ? 'invariato o meglio' : 'peggiora'}</Pill></td></tr>)}</tbody></table>
+        <ul className="mt-3 text-xs">{prova.integrita.map(c => <RigaControllo key={c.controllo} testo={c.controllo} valori={`prima ${c.prima} · dopo ${c.dopo}`} ok={c.ok} si="invariato o meglio" no="peggiora" />)}</ul>
       </div>}
+
+      {esitoIntero && <EsitoIntero e={esitoIntero} onChiudi={() => setEsitoIntero(null)} />}
 
       {!aperto && <div className={`${cardCls} p-5 text-sm text-slate-300`}>
         <p>Lotto {lotto.stato === 'CHIUSO' ? 'applicato e chiuso' : 'scartato'}. I dati copiati nel lotto sono stati cancellati: restano i conteggi.</p>
@@ -203,6 +255,8 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
             {FILTRI.map(([k, l, fn]) => { const n = diSez.filter(fn).length; return (n > 0 || k === '') ? <button key={k} className={chipCls(filtro === k)} onClick={() => { setFiltro(k); setQuanti(PASSO) }}>{l} <span className="text-slate-500">{n}</span></button> : null })}
             <span className="flex-1" />
             <button className={btnPiccolo + ' bg-emerald-700/80 hover:bg-emerald-600 text-white'} disabled={occupato} onClick={() => void inBlocco('accettaTutte')} title="Tranne le delicate (stati, nuovi ID, avvisi) e le bloccate"><Ico d={D.check} cls="w-3.5 h-3.5" />Accetta tutte</button>
+            {sezVuota && delicateInAttesa > 0 && <button className={btnPiccolo + ' bg-amber-700/80 hover:bg-amber-600 text-white'} disabled={occupato} onClick={() => setComprese(true)}
+              title="Qui la sezione è vuota: primo popolamento"><Ico d={D.check} cls="w-3.5 h-3.5" />Accetta tutte, comprese le delicate</button>}
             <button className={btnPiccoloSec} disabled={occupato} onClick={() => void inBlocco('scartaTutte')}>Scarta tutte</button>
             <button className={btnPiccoloSec} disabled={occupato} onClick={() => void inBlocco('azzera')}>Rimetti da decidere</button>
           </div>
@@ -216,9 +270,98 @@ export function LottoView({ id, onChiuso }: { id: string; onChiuso?: () => void 
         </div>
       </>}
       {aperto && !vs.length && <div className={`${cardCls} p-5 text-sm text-slate-400`}>Nessuna differenza: qui è già tutto come nel file.</div>}
+      {intero && <ApplicaInteroModale accettate={accettate} onClose={() => setIntero(false)} onOk={applicaIntero} />}
+      {comprese && corrente && <AccettaCompreseModale sezione={NOMI_SEZIONI[corrente]} delicate={delicateInAttesa} onClose={() => setComprese(false)}
+        onOk={() => { setComprese(false); void inBlocco('accettaTutteComprese') }} />}
       {scarta && <Conferma testo="Scartare il lotto?" etichetta="Scarta il lotto" pericolo onClose={() => setScarta(false)}
         dettaglio={`Nessuna delle variazioni ancora da applicare viene scritta${vs.some(v => v.esito === 'APPLICATA') ? ' (quelle già applicate restano)' : ''}. I dati copiati nel lotto si cancellano.`}
         onOk={() => { void cralApi.scartaLotto(id).then(async () => { await Promise.all([carica(), ricarica()]); avviso('Lotto scartato', 'info'); onChiuso?.() }).catch(e => avviso(messaggioErrore(e), 'error')) }} />}
+    </div>
+  )
+}
+
+/** 26.12.15: conferma con codice OTP nuovo dell'applicazione per intero. */
+function ApplicaInteroModale({ accettate, onClose, onOk }: { accettate: number; onClose: () => void; onOk: (otp: string) => Promise<boolean> }) {
+  const [otp, setOtp] = useState('')
+  const [invio, setInvio] = useState(false)
+  async function vai() {
+    setInvio(true)
+    const chiudi = await onOk(otp)
+    setInvio(false)
+    if (chiudi) onClose(); else setOtp('')
+  }
+  return (
+    <Modale titolo="Applicare tutto il lotto?" onClose={() => { if (!invio) onClose() }} piedi={<>
+      <button className={btnSecondario} disabled={invio} onClick={onClose}>Annulla</button>
+      <button className={btnPrimario} disabled={invio || otp.length !== 6} onClick={() => void vai()}>{invio ? 'Applicazione in corso…' : `Applica tutto (${accettate})`}</button>
+    </>}>
+      <div className="flex flex-col gap-3 text-sm text-slate-300">
+        <p>Le {accettate} variazioni accettate si scrivono in una sola transazione. Se anche una sola non passa, se un controllo di integrità peggiora o se le righe aggiunte non tornano con quelle attese, si annulla tutto e il database resta com'era.</p>
+        <p className="text-xs text-slate-400">Prima di applicare in produzione fai il backup del database. L'applicazione e l'eventuale annullamento restano nell'audit.</p>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">Codice OTP (quello dell'app di autenticazione)
+          <input value={otp} autoFocus onChange={e => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} onKeyDown={e => { if (e.key === 'Enter' && otp.length === 6 && !invio) void vai() }}
+            inputMode="numeric" autoComplete="one-time-code" placeholder="000000"
+            className="w-32 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-slate-100 font-mono tracking-widest focus:outline-none focus:border-indigo-500" />
+        </label>
+        <p className="text-xs text-slate-500">Serve un codice nuovo: quello usato per entrare non vale una seconda volta.</p>
+      </div>
+    </Modale>
+  )
+}
+
+/** 26.12.15: primo popolamento — accettare in blocco anche le delicate, scrivendo la parola di conferma. */
+function AccettaCompreseModale({ sezione, delicate, onClose, onOk }: { sezione: string; delicate: number; onClose: () => void; onOk: () => void }) {
+  const [parola, setParola] = useState('')
+  const ok = parola.trim().toUpperCase() === 'ACCETTO'
+  return (
+    <Modale titolo="Accettare anche le delicate?" onClose={onClose} piedi={<>
+      <button className={btnSecondario} onClick={onClose}>Annulla</button>
+      <button className={btnPrimario} disabled={!ok} onClick={onOk}>Accetta tutte</button>
+    </>}>
+      <div className="flex flex-col gap-3 text-sm text-slate-300">
+        <p>In questo ambiente «{sezione}» è vuota: è un primo popolamento. Vengono accettate tutte le variazioni della sezione, comprese le {delicate} delicate (cambi di stato, nuovi ID, matricole che qui non sono in anagrafica, possibili doppioni). Le bloccate restano fuori.</p>
+        <p className="text-xs text-slate-400">Si può ancora scartare una per una prima di applicare. La scelta resta nell'audit.</p>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">Per confermare scrivi ACCETTO
+          <input value={parola} autoFocus onChange={e => setParola(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && ok) onOk() }}
+            className="w-40 rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-indigo-500" />
+        </label>
+      </div>
+    </Modale>
+  )
+}
+
+/** 26.12.15: esito dell'applicazione per intero (riuscita o annullata), con integrita' e quadratura. */
+/** Una riga di controllo (integrita' o quadratura): a capo come serve, leggibile anche sul telefono. */
+function RigaControllo({ testo, valori, ok, si, no }: { testo: string; valori: string; ok: boolean; si: string; no: string }) {
+  return <li className="border-t border-slate-800 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+    <span className="flex-1 min-w-[12rem] text-slate-300">{testo}</span>
+    <span className="text-slate-400 tabular-nums whitespace-nowrap">{valori}</span>
+    <Pill tono={ok ? 'ok' : 'err'}>{ok ? si : no}</Pill>
+  </li>
+}
+
+function EsitoIntero({ e, onChiudi }: { e: EsitoApplicaIntero; onChiudi: () => void }) {
+  const righe = e.quadratura.filter(q => q.attese || !q.ok)
+  const peggiora = e.integrita.filter(c => !c.ok).length, nonQuadra = e.quadratura.filter(q => !q.ok).length
+  const perche = [
+    e.problemi.length ? `${e.problemi.length} ${e.problemi.length === 1 ? 'variazione non passa' : 'variazioni non passano'} per intero` : '',
+    peggiora ? (peggiora === 1 ? 'un controllo di integrità peggiora' : `${peggiora} controlli di integrità peggiorano`) : '',
+    nonQuadra ? (nonQuadra === 1 ? 'una tabella non quadra' : `${nonQuadra} tabelle non quadrano`) : '',
+  ].filter(Boolean).join(', ')
+  return (
+    <div className={`${cardCls} p-5 text-sm border ${e.applicato ? 'border-emerald-800' : 'border-red-800'}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Pill tono={e.applicato ? 'ok' : 'err'}>{e.applicato ? 'Applicato per intero' : 'Annullato per intero'}</Pill>
+        <span className="text-slate-300">{e.applicato ? `${e.applicate} variazioni scritte in una sola transazione.` : `${perche ? perche[0]!.toUpperCase() + perche.slice(1) : 'Non tutto torna'}: nel database non è cambiato nulla.`}</span>
+        <span className="flex-1" /><button className={btnPiccoloSec} onClick={onChiudi}>Chiudi</button>
+      </div>
+      {e.problemi.length > 0 && <ul className="mt-3 space-y-1 text-xs">{e.problemi.slice(0, 200).map(p => <li key={p.id} className="text-slate-300"><span className="text-slate-500">{NOMI_SEZIONI[p.sezione as SezioneLotto] ?? p.sezione} · </span>{p.etichetta}<span className="text-amber-300"> — {p.motivo || 'non applicabile'}</span></li>)}
+        {e.problemi.length > 200 && <li className="text-slate-500">… e altre {e.problemi.length - 200}</li>}</ul>}
+      <ul className="mt-3 text-xs">
+        {e.integrita.map(c => <RigaControllo key={c.controllo} testo={c.controllo} valori={`prima ${c.prima} · dopo ${c.dopo}`} ok={c.ok} si="invariato o meglio" no="peggiora" />)}
+        {righe.map(q => <RigaControllo key={q.tabella} testo={`Righe · ${TABELLE[q.tabella] ?? q.tabella}`} valori={`${q.prima} → ${q.dopo} · attese +${q.attese}`} ok={q.ok} si="quadra" no="non quadra" />)}
+      </ul>
+      {!e.applicato && peggiora > 0 && <p className="mt-2 text-xs text-slate-400">Un controllo peggiora quando il file porta, per esempio, soci con una matricola che qui non è in anagrafica: scarta quelle variazioni una per una (filtro «Da guardare una per una») oppure aggiorna prima l'anagrafica, poi riprova.</p>}
     </div>
   )
 }

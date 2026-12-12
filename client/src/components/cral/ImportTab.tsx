@@ -77,7 +77,7 @@ const STRADE: Array<[Strada, string, string]> = [
   ['T1', 'Libro soci (T1)', 'Nuovi soci e abbinamento all\'anagrafica PGS'],
   ['T6', 'Aggiornamento dati (T6)', 'Sedi, email, telefono e consensi, esigenze alimentari, tessere, note, tipologia, stato di chi c\'è già'],
   ['T7', 'Quote versate (T7)', 'Importi delle quote associative, mese per mese o in unica soluzione'],
-  ['ARCHIVIO', 'Archivio fra ambienti', 'Esporta e carica tutto il CRAL (produzione ↔ pre-produzione)'],
+  ['ARCHIVIO', 'Archivio fra ambienti', 'Vecchi archivi .json; il trasferimento si fa da Impostazioni › Esporta e importa'],
 ]
 
 export function ImportTab() {

@@ -197,6 +197,16 @@ export interface Lotto {
   creatoDa: string | null; creatoIl: string; chiusoDa: string | null; chiusoIl: string | null
   conteggi?: Record<string, number>
 }
+/**
+ * 26.12.15 — Esito dell'applicazione PER INTERO di un lotto da file cifrato
+ * (tutto o niente). applicato false = annullato tutto, nulla e' cambiato.
+ */
+export interface EsitoApplicaIntero {
+  applicato: boolean; accettate: number; applicate: number
+  problemi: Array<{ id: number; sezione: string; etichetta: string; motivo: string }>
+  integrita: Array<{ controllo: string; prima: number; dopo: number; ok: boolean }>
+  quadratura: Array<{ tabella: string; attese: number; prima: number; dopo: number; ok: boolean }>
+}
 /** Esito di una Prova: l'applicazione eseguita davvero e poi annullata (26.11.14.4). */
 export interface EsitoProva {
   accettate: number; applicabili: number

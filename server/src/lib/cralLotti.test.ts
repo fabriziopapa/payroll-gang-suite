@@ -382,3 +382,38 @@ test('unità di misura (0032): l\'archivio le porta; grandezza e fattore diversi
   // un archivio di prima della 0032 si legge: niente unità, biglietti senza versato, quote senza restituito
   assert.ok(archivioSchema.safeParse(A({ tabelle: tab() })).success)
 })
+
+// ── 26.12.15: archivio v2 (prefisso telefonico e modelli di esportazione) ──
+const MOD = { id: 'telefoni', nome: 'Telefoni', colonne: ['id', 'cognome'], solo: 'TUTTI' as const, formato: 'xlsx' as const, separatore: ';' as const }
+const conContatti = (prefissoTel: string, modelliExport: typeof MOD[]): Archivio => {
+  const a = A({ versione: 2 })
+  return { ...a, tabelle: { ...a.tabelle!, contatti: { prefissoTel, modelliExport } } }
+}
+
+test('archivio v2: si leggono v1 e v2, si rifiuta una versione sconosciuta', () => {
+  assert.ok(archivioSchema.safeParse(A({})).success)
+  assert.ok(archivioSchema.safeParse(conContatti('39', [MOD])).success)
+  assert.ok(!archivioSchema.safeParse({ ...conContatti('39', [MOD]), versione: 3 }).success)
+  // prefisso e modelli validati come nella scheda Parametri
+  assert.ok(!archivioSchema.safeParse(conContatti('0039', [MOD])).success)
+  assert.ok(!archivioSchema.safeParse(conContatti('39', [{ ...MOD, id: 'Con Spazi' }])).success)
+})
+
+test('archivio v2: prefisso e modelli diversi diventano una modifica dei Parametri', () => {
+  const src = conContatti('41', [MOD]), dst = conContatti('39', [])
+  const v = confrontaArchivio(src, dst, ['tabelle'], new Set(), { colonneElenco: ['id', 'cognome'] }).variazioni.filter(x => x.entita === 'contatti')
+  assert.equal(v.length, 1)
+  assert.equal(v[0]!.tipo, 'MODIFICA')
+  assert.deepEqual(v[0]!.campi.map(c => [c.campo, c.blocco ?? null]), [['prefissoTel', null], ['modelliExport', null]])
+})
+
+test('archivio v2: stessi prefisso e modelli -> nessuna variazione; un archivio v1 non tocca i Parametri', () => {
+  assert.equal(confrontaArchivio(conContatti('39', [MOD]), conContatti('39', [MOD]), ['tabelle'], new Set()).variazioni.filter(x => x.entita === 'contatti').length, 0)
+  assert.equal(confrontaArchivio(A({}), conContatti('39', [MOD]), ['tabelle'], new Set()).variazioni.filter(x => x.entita === 'contatti').length, 0)
+})
+
+test('archivio v2: un modello con colonne che qui non esistono non si accetta', () => {
+  const src = conContatti('39', [{ ...MOD, colonne: ['id', 'colonnaFutura'] }]), dst = conContatti('39', [])
+  const v = confrontaArchivio(src, dst, ['tabelle'], new Set(), { colonneElenco: ['id', 'cognome'] }).variazioni.find(x => x.entita === 'contatti')!
+  assert.match(v.campi.find(c => c.campo === 'modelliExport')!.blocco ?? '', /colonnaFutura/)
+})

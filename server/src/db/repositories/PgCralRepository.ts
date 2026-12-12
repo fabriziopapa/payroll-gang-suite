@@ -14,7 +14,7 @@ import type {
   ICralRepository, CralModelloExport, CralPatchContatti, CralStato, CralSedeRow, CralTipoRow, CralTipologiaRow, CralConfezioneRow, CralUnitaRow, CralParametriRow, CralTesseraParam,
   CralStatoEventoRow, CralRegolaStato, CralSocioRow, CralIniziativaRow, CralCaricoRow, CralRichiestaRow, CralQuotaRow, CralStatoQuota, CralVoceAllinea, CralAnagraficaRow,
   CralNuovaPersona, CralModificaPersona, CralOperazioneImport, CralEsitoImport, CralErrore, CralAzioneStato,
-  CralLottoRow, CralVariazioneRow, CralEsitoApplica, CralEsitoProva, CralOrigineLotto,
+  CralLottoRow, CralVariazioneRow, CralEsitoApplica, CralEsitoProva, CralEsitoApplicaIntero, CralOrigineLotto,
 } from '../IRepository.js'
 import { ALIMENTARI_VUOTI, CONTATTI_VUOTI, alimentariDopo, contattiDopo, type Alimentari, type Contatti } from '../../lib/cralContatti.js'
 import {
@@ -51,6 +51,20 @@ class Annulla extends Error { constructor(readonly codice: CralErrore) { super(c
 class Salta extends Error {}
 /** Fine di una Prova: porta fuori l'esito e fa annullare la transazione. */
 class FineProva extends Error { constructor(readonly esito: CralEsitoProva) { super('PROVA') } }
+/** 26.12.15: l'applicazione per intero non regge (problemi, controlli, quadratura): si annulla tutto. */
+class AnnullaApplica extends Error { constructor(readonly esito: CralEsitoApplicaIntero) { super('APPLICA_ANNULLATA') } }
+
+/**
+ * 26.12.15 — Quadratura: la tabella in cui ogni variazione NUOVO o CONFLITTO
+ * accettata aggiunge esattamente una riga. Nomi fissi (mai dall'esterno).
+ */
+const TABELLA_DI: Record<string, string> = {
+  sede: 'cral_sedi', tipo: 'cral_tipi', tipologia: 'cral_tipologie_prodotto', confezione: 'cral_confezioni', unita: 'cral_unita',
+  stato: 'cral_stati_evento', quotaAnno: 'cral_quote_anno', persona: 'cral_soci', quota: 'cral_quote', evento: 'cral_iniziative',
+}
+const TABELLE_QUADRATURA = [...new Set(Object.values(TABELLA_DI))]
+/** 26.12.15 — Sezioni accettabili per intero, delicate comprese, solo se qui sono vuote (primo popolamento). */
+const TABELLA_SEZIONE_VUOTA: Record<string, string> = { soci: 'cral_soci', quote: 'cral_quote', eventi: 'cral_iniziative' }
 /** PostgreSQL ha rinunciato ad aspettare un blocco (55P03) o ha superato il tempo massimo (57014). */
 function attesaScaduta(err: unknown): boolean {
   const e = err as { code?: string; cause?: { code?: string } } | null
@@ -960,11 +974,27 @@ export class PgCralRepository implements ICralRepository {
     return ls.map(l => ({ ...toLotto(l, utenti), conteggi: c.get(l.id) ?? {} }))
   }
 
-  async lotto(id: string): Promise<{ lotto: CralLottoRow; variazioni: CralVariazioneRow[] } | null> {
+  async lotto(id: string): Promise<{ lotto: CralLottoRow; variazioni: CralVariazioneRow[]; vuote: string[] } | null> {
     const [l] = await this.db.select().from(schema.cralLotti).where(eq(schema.cralLotti.id, id))
     if (!l) return null
     const vs = await this.db.select().from(schema.cralLottiVariazioni).where(eq(schema.cralLottiVariazioni.lottoId, id)).orderBy(asc(schema.cralLottiVariazioni.ordine))
-    return { lotto: toLotto(l, await this.utenti(this.db)), variazioni: vs.map(toVariazione) }
+    return { lotto: toLotto(l, await this.utenti(this.db)), variazioni: vs.map(toVariazione), vuote: await this.sezioniVuote(this.db) }
+  }
+
+  /** 26.12.15: le sezioni che qui sono vuote (per «Accetta tutte, comprese le delicate»). */
+  private async sezioniVuote(tx: Pick<TX, 'execute'>): Promise<string[]> {
+    const out: string[] = []
+    for (const [sez, tab] of Object.entries(TABELLA_SEZIONE_VUOTA)) {
+      const [r] = await tx.execute(sql`SELECT NOT EXISTS (SELECT 1 FROM ${sql.raw(tab)}) AS vuota`) as unknown as Array<{ vuota: boolean }>
+      if (r?.vuota) out.push(sez)
+    }
+    return out
+  }
+
+  /** 26.12.15: righe delle tabelle della quadratura. */
+  private async righeTabelle(tx: TX): Promise<Record<string, number>> {
+    const r = await tx.execute(sql.raw(TABELLE_QUADRATURA.map(t => `SELECT '${t}' AS t, count(*)::int AS n FROM ${t}`).join(' UNION ALL '))) as unknown as Array<{ t: string; n: number }>
+    return Object.fromEntries(r.map(x => [x.t, x.n]))
   }
 
   /**
@@ -974,12 +1004,17 @@ export class PgCralRepository implements ICralRepository {
    */
   async decidiVariazioni(
     id: string,
-    d: { voci?: Array<{ id: number; esito: 'ACCETTATA' | 'SCARTATA' | 'ATTESA'; accettati?: string[] }>; sezione?: string; azione?: 'accettaTutte' | 'scartaTutte' | 'azzera' },
+    d: { voci?: Array<{ id: number; esito: 'ACCETTATA' | 'SCARTATA' | 'ATTESA'; accettati?: string[] }>; sezione?: string; azione?: 'accettaTutte' | 'accettaTutteComprese' | 'scartaTutte' | 'azzera' },
   ): Promise<number | CralErrore> {
     return this.inTransazione(async tx => {
-      const [l] = await tx.select({ stato: schema.cralLotti.stato }).from(schema.cralLotti).where(eq(schema.cralLotti.id, id)).for('update')
+      const [l] = await tx.select({ stato: schema.cralLotti.stato, origine: schema.cralLotti.origine }).from(schema.cralLotti).where(eq(schema.cralLotti.id, id)).for('update')
       if (!l) throw new Annulla('LOTTO_NON_TROVATO')
       if (l.stato !== 'APERTO') throw new Annulla('LOTTO_CHIUSO')
+      // 26.12.15 — primo popolamento: delicate comprese solo da file cifrato e solo se qui la sezione e' vuota
+      if (d.azione === 'accettaTutteComprese') {
+        if (l.origine !== 'PGSX') throw new Annulla('SOLO_FILE_CIFRATO')
+        if (!d.sezione || !(await this.sezioniVuote(tx)).includes(d.sezione)) throw new Annulla('DESTINAZIONE_NON_VUOTA')
+      }
       const vs = await tx.select().from(schema.cralLottiVariazioni).where(eq(schema.cralLottiVariazioni.lottoId, id))
       const perId = new Map(vs.map(v => [v.id, v]))
       const nuove: Array<{ id: number; esito: string; acc: string[] }> = []
@@ -999,8 +1034,8 @@ export class PgCralRepository implements ICralRepository {
       if (d.azione && d.sezione) {
         for (const v of vs) {
           if (v.sezione !== d.sezione || v.esito === 'APPLICATA') continue
-          if (d.azione === 'accettaTutte') {
-            if (v.esito !== 'ATTESA' || v.delicata) continue
+          if (d.azione === 'accettaTutte' || d.azione === 'accettaTutteComprese') {
+            if (v.esito !== 'ATTESA' || (v.delicata && d.azione === 'accettaTutte')) continue
             const acc = accetta(v); if (acc) nuove.push({ id: v.id, esito: 'ACCETTATA', acc })
           } else nuove.push({ id: v.id, esito: d.azione === 'scartaTutte' ? 'SCARTATA' : 'ATTESA', acc: [] })
         }
@@ -1059,6 +1094,80 @@ export class PgCralRepository implements ICralRepository {
       if (!resto?.n) { await this.chiudiLotto(tx, id, 'CHIUSO', userId); esito.chiuso = true }
       return esito
     })
+  }
+
+  /**
+   * 26.12.15 — Applica PER INTERO un lotto arrivato da file cifrato: tutto o niente.
+   *
+   * Una transazione sola. Lo stesso motore della Prova (eseguiAccettate), poi:
+   * - una variazione che non passa per intero (errore, campo cambiato nel
+   *   frattempo) annulla TUTTO;
+   * - un controllo d'integrita' che peggiora annulla tutto;
+   * - quadratura: per ogni tabella le righe aggiunte devono essere esattamente
+   *   le variazioni NUOVO/CONFLITTO accettate, altrimenti si annulla tutto;
+   * - chiusura del lotto e riga d'audit nella stessa transazione dei dati.
+   * Lucchetto del CRAL e anagrafica bloccata in scrittura (i controlli sulle
+   * matricole valgono fino al COMMIT); tempi massimi locali, sotto i 60 s del proxy.
+   * Il lotto deve essere tutto deciso: niente in attesa, salvo le bloccate.
+   */
+  async applicaLottoIntero(id: string, userId: string | null, ip: string | null): Promise<CralEsitoApplicaIntero | CralErrore> {
+    try {
+      return await this.db.transaction(async tx => {
+        await tx.execute(sql`SET LOCAL lock_timeout = '5s'`)
+        await tx.execute(sql`SET LOCAL statement_timeout = '40s'`)
+        await tx.execute(lucchetto)
+        await tx.execute(sql`LOCK TABLE anagrafiche IN SHARE ROW EXCLUSIVE MODE`)
+        const [l] = await tx.select().from(schema.cralLotti).where(eq(schema.cralLotti.id, id)).for('update')
+        if (!l) throw new Annulla('LOTTO_NON_TROVATO')
+        if (l.stato !== 'APERTO') throw new Annulla('LOTTO_CHIUSO')
+        if (l.origine !== 'PGSX') throw new Annulla('SOLO_FILE_CIFRATO')
+        const [att] = await tx.select({ n: sql<number>`count(*)::int` }).from(schema.cralLottiVariazioni)
+          .where(and(eq(schema.cralLottiVariazioni.lottoId, id), eq(schema.cralLottiVariazioni.esito, 'ATTESA'), sql`NOT (${schema.cralLottiVariazioni.dati} ? 'bloccata')`))
+        if (att?.n) throw new Annulla('LOTTO_DA_DECIDERE')
+        const acc = await tx.select({ entita: schema.cralLottiVariazioni.entita, tipo: schema.cralLottiVariazioni.tipo }).from(schema.cralLottiVariazioni)
+          .where(and(eq(schema.cralLottiVariazioni.lottoId, id), eq(schema.cralLottiVariazioni.esito, 'ACCETTATA')))
+        if (!acc.length) throw new Annulla('NIENTE_DA_APPLICARE')
+        const attese = new Map<string, number>()
+        for (const v of acc) {
+          const t = TABELLA_DI[v.entita]
+          if (t && v.tipo !== 'MODIFICA') attese.set(t, (attese.get(t) ?? 0) + 1)
+        }
+
+        const righePrima = await this.righeTabelle(tx)
+        const prima = await this.controlliIntegrita(tx)
+        const { esito, accettate, problemi } = await this.eseguiAccettate(tx, l, userId)
+        const dopo = await this.controlliIntegrita(tx)
+        const righeDopo = await this.righeTabelle(tx)
+
+        const integrita = prima.map((p, i) => ({ controllo: p.controllo, prima: p.valore, dopo: dopo[i]!.valore, ok: dopo[i]!.valore <= p.valore }))
+        const quadratura = TABELLE_QUADRATURA.map(t => {
+          const a = attese.get(t) ?? 0, p = righePrima[t] ?? 0, d = righeDopo[t] ?? 0
+          return { tabella: t, attese: a, prima: p, dopo: d, ok: d - p === a }
+        })
+        const out: CralEsitoApplicaIntero = {
+          applicato: false, accettate, applicate: esito.applicate,
+          problemi: problemi.map(({ parziale: _p, ...x }) => x), integrita, quadratura,
+        }
+        if (problemi.length || esito.applicate !== accettate || integrita.some(c => !c.ok) || quadratura.some(q => !q.ok)) {
+          throw new AnnullaApplica(out)
+        }
+        await this.chiudiLotto(tx, id, 'CHIUSO', userId)
+        // l'audit nella stessa transazione dei dati: o ci sono entrambi o nessuno dei due
+        await tx.insert(schema.auditLog).values({
+          userId, azione: 'CRAL_LOTTO_APPLICATO_INTERO', entita: 'cral', entitaId: id, ip,
+          dettagli: {
+            file: l.file, ambiente: l.ambiente, accettate, applicate: esito.applicate,
+            righe: Object.fromEntries(quadratura.filter(q => q.attese).map(q => [q.tabella, q.attese])),
+          },
+        })
+        return { ...out, applicato: true }
+      })
+    } catch (e) {
+      if (e instanceof AnnullaApplica) return e.esito
+      if (e instanceof Annulla) return e.codice
+      if (attesaScaduta(e)) return 'OCCUPATO'
+      throw e
+    }
   }
 
   /**
@@ -1181,6 +1290,7 @@ export class PgCralRepository implements ICralRepository {
       case 'unita': return this.applicaUnita(tx, v.tipo, d.record as UnitaArch, campi)
       case 'stato': return this.applicaStatoEvento(tx, v.tipo, d.record as StatoEventoArch, campi)
       case 'tessera': return this.applicaTessera(tx, d.record as CralTesseraParam, campi)
+      case 'contatti': return this.applicaContattiParametri(tx, campi)
       case 'quotaAnno': return this.applicaQuotaAnno(tx, v.tipo, d.record as { anno: number; importo: number }, campi, c)
       case 'persona': return v.tipo === 'MODIFICA' ? this.applicaModificaPersona(tx, v.chiave, d.record as PersonaArch, campi, c)
         : this.applicaNuovaPersona(tx, v.tipo === 'CONFLITTO', d.record as PersonaArch, d.campi, c)
@@ -1280,6 +1390,14 @@ export class PgCralRepository implements ICralRepository {
     // il prossimo numero non torna mai indietro
     await tx.update(schema.cralParametri).set({ tesseraProssimo: sql`GREATEST(tessera_prossimo, ${t.prossimo})` }).where(eq(schema.cralParametri.id, 1))
     return r
+  }
+
+  /** 26.12.15 (archivio v2): prefisso telefonico e modelli di esportazione. */
+  private async applicaContattiParametri(tx: TX, campi: CampoVar[]) {
+    const cur = await this.parametri(tx)
+    const col: Record<string, string> = { prefissoTel: 'prefissoTel', modelliExport: 'exportModelli' }
+    return this.aggiornaCampi(campi, { prefissoTel: cur.prefissoTel, modelliExport: cur.modelliExport },
+      set => tx.update(schema.cralParametri).set(Object.fromEntries(Object.entries(set).map(([k, v]) => [col[k] ?? k, v]))).where(eq(schema.cralParametri.id, 1)))
   }
 
   private async applicaQuotaAnno(tx: TX, tipo: string, a: { anno: number; importo: number }, campi: CampoVar[], c: CtxApplica) {

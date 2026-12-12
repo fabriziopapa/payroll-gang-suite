@@ -1015,6 +1015,8 @@ export type CralErrore =
   | 'LOTTO_NON_TROVATO' | 'LOTTO_CHIUSO' | 'LOTTO_SOLO_PROVA' | 'OCCUPATO'
   | 'TELEFONO_NON_VALIDO' | 'TELEFONO_MANCANTE' | 'CONSENSO_REVOCATO' | 'DATA_NON_VALIDA'
   | 'STATO_SCONOSCIUTO' | 'EVENTO_NON_TROVATO'
+  // 26.12.15: applicazione per intero dei lotti da file cifrato, primo popolamento
+  | 'SOLO_FILE_CIFRATO' | 'LOTTO_DA_DECIDERE' | 'NIENTE_DA_APPLICARE' | 'DESTINAZIONE_NON_VUOTA'
 
 export type CralAzioneStato = 'valida' | 'rifiuta' | 'rimetti' | 'cessa' | 'riattiva' | 'elimina' | 'ripristina'
 
@@ -1047,6 +1049,20 @@ export interface CralEsitoProva {
   integrita: Array<{ controllo: string; prima: number; dopo: number; ok: boolean }>
   /** Si puo' applicare: nessun problema e nessun controllo peggiorato. */
   pulita: boolean
+}
+/**
+ * 26.12.15 — Esito dell'applicazione PER INTERO di un lotto da file cifrato:
+ * una transazione sola. `applicato` false = annullato tutto, il database e il
+ * lotto sono come prima; `problemi`, `integrita` e `quadratura` dicono perche'.
+ * `quadratura`: per ogni tabella le righe nuove attese (variazioni NUOVO/CONFLITTO
+ * accettate) contro quelle davvero aggiunte.
+ */
+export interface CralEsitoApplicaIntero {
+  applicato: boolean
+  accettate: number; applicate: number
+  problemi: Array<{ id: number; sezione: string; etichetta: string; motivo: string }>
+  integrita: Array<{ controllo: string; prima: number; dopo: number; ok: boolean }>
+  quadratura: Array<{ tabella: string; attese: number; prima: number; dopo: number; ok: boolean }>
 }
 
 export interface CralPatchContatti {
