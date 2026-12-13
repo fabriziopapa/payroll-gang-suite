@@ -34,11 +34,12 @@ echo
 
 # ── 1. index.html ──────────────────────────────────────────────
 echo "-- 1. index.html e cache"
-if ! "${CURL[@]}" -D "$TMP/h" -o "$TMP/index.html" "$BASE/"; then
+if ! STATO=$("${CURL[@]}" -D "$TMP/h-tutti" -o "$TMP/index.html" -w '%{http_code}' "$BASE/"); then
   echo "  ERRORE     $BASE/ non risponde" >&2
   exit 1
 fi
-STATO=$(head -1 "$TMP/h" | awk '{print $2}')
+# solo le intestazioni dell'ultima risposta (un proxy di mezzo aggiunge la sua, «200 Connection Established»)
+awk '/^HTTP\//{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$TMP/h-tutti" > "$TMP/h"
 CC=$(grep -i '^cache-control:' "$TMP/h" | tail -1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//')
 ET=$(grep -i '^etag:' "$TMP/h" | tail -1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//')
 LM=$(grep -i '^last-modified:' "$TMP/h" | tail -1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//')
@@ -46,7 +47,14 @@ echo "  stato HTTP:     ${STATO:-?}"
 echo "  Cache-Control:  ${CC:-(assente)}"
 echo "  ETag:           ${ET:-(assente)}"
 echo "  Last-Modified:  ${LM:-(assente)}"
-[ "$STATO" = "200" ] && ok "index.html risponde 200" || att "index.html risponde ${STATO:-?}"
+if [ "$STATO" != "200" ]; then
+  att "index.html risponde $STATO invece di 200: la pagina ricevuta non e' PGS (es. 403 dal filtro d'accesso davanti al sito)."
+  echo "             Lanciare lo script dal server stesso o da una rete ammessa."
+  echo
+  echo "== Riepilogo: $OK OK, $ATT da guardare"
+  exit 1
+fi
+ok "index.html risponde 200"
 MAXAGE=$(echo "$CC" | grep -oiE 'max-age=[0-9]+' | head -1 | cut -d= -f2)
 if echo "$CC" | grep -qiE 'no-cache|no-store'; then
   ok "index.html si riconvalida a ogni apertura (${CC})"
@@ -87,6 +95,7 @@ while [ -s "$TMP/da-fare" ] && [ "$N" -lt 200 ]; do
   fi
 done
 echo "  file controllati: $N"
+[ "$N" -gt 0 ] || att "nessun file /assets/ citato in index.html: la pagina ricevuta non sembra PGS"
 echo
 
 echo "== Riepilogo: $OK OK, $ATT da guardare"
