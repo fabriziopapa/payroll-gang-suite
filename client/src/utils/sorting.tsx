@@ -52,9 +52,9 @@ export function SortableTh({ label, col, sort, onSort, align = 'left', className
           ${align === 'right' ? 'justify-end' : ''}
           ${active ? 'text-indigo-400' : 'text-slate-500 hover:text-slate-300'}`}
       >
-        {align === 'right' && <span className={`text-[10px] ${active ? '' : 'text-slate-700'}`} aria-hidden="true">{arrow}</span>}
+        {align === 'right' && <span className={`text-[10px] ${active ? '' : 'text-slate-600'}`} aria-hidden="true">{arrow}</span>}
         {label}
-        {align === 'left' && <span className={`text-[10px] ${active ? '' : 'text-slate-700'}`} aria-hidden="true">{arrow}</span>}
+        {align === 'left' && <span className={`text-[10px] ${active ? '' : 'text-slate-600'}`} aria-hidden="true">{arrow}</span>}
       </button>
     </th>
   )

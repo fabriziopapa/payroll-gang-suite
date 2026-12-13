@@ -552,7 +552,7 @@ export default function LoginPage() {
         <p className="text-center text-slate-600 text-xs mt-6">
           Autenticazione passwordless TOTP · RFC 6238
         </p>
-        <p className="text-center text-slate-700 text-xs mt-2">
+        <p className="text-center text-slate-500 text-xs mt-2">
           Accedendo verranno impostati cookie tecnici necessari.{' '}
           <button
             onClick={() => setShowPrivacy(true)}

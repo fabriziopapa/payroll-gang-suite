@@ -23,6 +23,15 @@ export default {
         // Importo scorporato
         scorporo: '#D97706',
       },
+      // Contrasto del testo (WCAG 1.4.3): solo testo e segnaposto.
+      // slate-500 e slate-600 restano quelli di Tailwind per sfondi e bordi;
+      // come colore del testo sono schiariti sulla stessa tinta, fino ad almeno
+      // 4,5:1 anche su slate-800 (lo sfondo piu' chiaro dei riquadri):
+      //   500 → #8999ae  (6,15 su slate-900 · 5,04 su slate-800)
+      //   600 → #8292a7  (5,63 su slate-900 · 4,61 su slate-800)
+      // Attenzione: su fondo bianco non vanno usati (2,9:1 e 3,2:1).
+      textColor:        { slate: { 500: '#8999ae', 600: '#8292a7' } },
+      placeholderColor: { slate: { 500: '#8999ae', 600: '#8292a7' } },
       backdropBlur: {
         xs: '2px',
       },

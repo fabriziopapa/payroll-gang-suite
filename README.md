@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.16-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.13.1-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -728,9 +728,17 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 ## Changelog
 
 
-> Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+> Convenzione versioni: **AA.MM.GG del giorno di rilascio** (es. `26.12.13`); i rilasci successivi nello stesso giorno aggiungono un progressivo: `.1`, `.2`, `.3` (es. `26.12.13.1`). Gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali. Il numero e' solo informativo: nessuna parte di PGS confronta le versioni (il server lo scrive nei file di trasferimento e negli archivi CRAL solo per mostrarlo). Fra il 12 e il 13/12/2026 quattro versioni sono uscite con un numero non legato alla data: il numero corretto e' indicato accanto al titolo.
 
-### 26.12.16
+### 26.12.13.1
+**Contrasto del testo: i grigi «di servizio» si leggono (WCAG 1.4.3)**
+
+- **Due grigi ridefiniti solo come colore del testo e dei segnaposto** (`client/tailwind.config.ts`, `textColor` e `placeholderColor`): `text-slate-500` → `#8999ae`, `text-slate-600` → `#8292a7`, sulla stessa tinta di prima. Almeno 4,5:1 su tutti gli sfondi scuri dei riquadri (`slate-950`, `slate-900`, `slate-800`). Prima: da 1,93 a 4,24:1. Sfondi e bordi `slate-500`/`600` (367 usi) restano identici; i 803 punti del codice non cambiano. **Su fondo bianco questi due grigi non vanno usati** (2,9 e 3,2:1).
+- Quattro ritocchi: frase sui cookie nella pagina di accesso (`slate-700`, 1,95:1 → `slate-500`); frecce ⇅ delle colonne ordinabili inattive (`slate-700` → `slate-600`); «Oggetto:» nell'anteprima mail dei Versamenti, unico grigio su bianco (`slate-500` → `gray-500`, 4,83:1 come prima); conteggio della scheda attiva dei Capitoli (sfondo `slate-700`, → `slate-300`). `text-slate-700` resta tenue per i separatori decorativi.
+- Cosa si vede: titoli di sezione del menu, versione, «Privacy & Cookie», note sotto i titoli, etichette dei campi, segnaposto e valori a zero piu' leggibili; i livelli di grigio sono piu' vicini fra loro.
+- Verifiche, confronto con la 26.12.16: testi sotto soglia **209 → 0** in 29 schermate vuote e **462 → 4** in 26 scenari con dati inventati e modali aperte (i 4 restanti non dipendono dai grigi e sono identici prima e dopo); CSS compilato diverso solo in 14 regole di colore del testo (+1 nuova, `text-gray-500`); posizioni e dimensioni di ogni elemento identiche; analisi di tutti i file col compilatore TypeScript (sfondi possibili anche condizionali e al passaggio del mouse: nessuna combinazione peggiorata; 33 stati che cambiano solo il colore, tutti con un altro segnale gia' presente); PDF invariati. Typecheck, test client 155, build. Server e database invariati, nessuna migrazione.
+
+### 26.12.16 (13/12/2026; secondo la convenzione: 26.12.13)
 **Accessibilita' e caricamento delle pagine (dal report Modern Web Guidance del 13/12)**
 
 - **Accesso**: etichette collegate ai campi Email e Codice OTP (anche nel primo accesso); l'aiuto «Il codice si aggiorna ogni 30 secondi» e' associato al campo; gli errori si annunciano (`role="alert"`). Focus iniziale, invio automatico a 6 cifre e `autocomplete` invariati.
@@ -743,7 +751,7 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 - `pgs-verifica-client.sh`, correzione dopo il rilascio: lo stato HTTP si legge dalla risposta del sito anche dietro un proxy (prima un 403 del filtro d'accesso risultava OK, con «0 file controllati»). Se `index.html` non risponde 200, o non cita nessun file `/assets/`, lo script lo segnala ed esce con errore.
 - Verifiche: typecheck, test client 155/155, build. Confronto in Chrome della 26.12.15 e della 26.12.16 con le stesse risposte simulate del server: 13 pagine a 1280 e 390 px con testo e chiamate identici e nessun errore; pagina di accesso e PDF identici pixel per pixel; 45 prove di comportamento (accesso, menu, tastiera, notifiche, movimento ridotto, file a richiesta mancante). Server e database invariati, nessuna migrazione.
 
-### 26.12.15
+### 26.12.15 (12/12/2026; secondo la convenzione: 26.12.12.2)
 **CRAL fra produzione e pre-produzione: applicazione per intero in una transazione, export in chiaro disattivato**
 
 - **Applica tutto** per i lotti arrivati da file cifrato (*Impostazioni › Esporta e importa* → *Da validare*): una sola transazione, tutto o niente, con codice OTP nuovo. Si annulla tutto se una variazione non passa per intero, se un controllo di integrita' peggiora o se le righe aggiunte non tornano con quelle attese (quadratura per tabella). Chiusura del lotto e audit nella stessa transazione dei dati. Anagrafica bloccata in scrittura fino al COMMIT; lucchetto del CRAL; tempi massimi locali (5 s / 40 s). Esito a video con problemi, controlli e quadratura, leggibile anche sul telefono.
@@ -754,7 +762,7 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 - Server: `PgCralRepository.applicaLottoIntero`, `POST /cral/lotti/:id/applica-intero`, azione `accettaTutteComprese`, `vuote` in `GET /cral/lotti/:id`, codici `SOLO_FILE_CIFRATO`, `LOTTO_DA_DECIDERE`, `NIENTE_DA_APPLICARE`, `DESTINAZIONE_NON_VUOTA`. Nessuna migrazione.
 - Verifiche su PostgreSQL vero con due database e dati inventati (274 persone, 210 quote, 6 eventi): pre → prod vuota applicato per intero (491 variazioni in 2 s) e contenuto identico colonna per colonna; reimportazione con zero variazioni; verso opposto; errore forzato all'ultimo passo, dato cambiato nel frattempo, collega col lucchetto, anagrafica in scrittura, `kill -9` del server a meta', schema diverso, matricole assenti dall'anagrafica: in tutti i casi nulla scritto e lotto intatto. Regressione con la 26.12.12 affiancata: 47 GET su 49 identiche (le 2 differenze sono quelle volute), archivio in chiaro, T6, T7 e file cifrato v1 con lotti, Prova, Applica e dati identici. Test: server 221 (220 superati, 1 saltato), client 155, typecheck e build; Chromium a 390 e 1366 px.
 
-### 26.12.12
+### 26.12.12 (12/12/2026; secondo la convenzione: 26.12.12.1)
 **Nel file HR solo l'ID provvedimento, obbligatorio con numero o data**
 
 - **File HR** (voci variabili: *CSV HR* in alto e nella barra in fondo, download del gruppo, Viewer): nelle colonne del provvedimento esce **solo l'ID** a 9 cifre; tipo, numero e data **mai**. Restano salvati nel gruppo per la comunicazione PDF.
@@ -766,7 +774,7 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 - Regola unica in `client/src/utils/provvedimento.ts` (`idProvvedimentoRichiesto`, `idProvvedimentoMancante`, `provvedimentoPerFileHr`, `gruppiSenzaIdProvvedimento`, `IdProvvedimentoMancanteError`); `buildCsvRows` rifiuta un gruppo da bloccare come seconda barriera. Nuovo `components/editor/ProvvedimentoMancanteModal.tsx`; il file HR dell'editor e del gruppo si crea in un solo punto (`EditorPage.richiediFileHr`). Area Emolumenti invariata (file proprio, solo estremi). Server e database invariati, nessuna migrazione.
 - Test: client 155 (nuovi casi in `provvedimento.test.ts`; `csvDecimale.test.ts` aggiornato: il gruppo di prova ha ora l'ID), server 217 (216 superati, 1 saltato), typecheck e build. Confronto con la 26.12.09 su 9 casi di provvedimento. Prova in Chromium con dati inventati, 22 controlli: badge, scarico del gruppo senza blocco e con blocco, elenco preciso, *Crea file HR* disabilitato, form sulla scheda giusta con il cursore sull'ID, file letto (solo ID o colonne vuote, 14 righe), estremi conservati, Viewer senza file, telefono a 390 px.
 
-### 26.12.09
+### 26.12.09 (12/12/2026; secondo la convenzione: 26.12.12)
 **Rate limit per utente, 429 vero e incolla elenco in una sola richiesta**
 
 Nasce dall'errore `INTERNAL_SERVER_ERROR` di stamattina su una bozza da 105 nominativi: l'incolla elenco chiedeva il ruolo alla data **una richiesta per nominativo**, superava il limite di 100 richieste al minuto e i salvataggi del minuto successivo venivano respinti, mostrati come errore interno.

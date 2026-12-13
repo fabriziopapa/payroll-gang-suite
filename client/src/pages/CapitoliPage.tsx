@@ -168,7 +168,7 @@ export default function CapitoliPage() {
                 : 'text-slate-400 hover:text-white'}`}
           >
             {s === 'standard' ? 'Standard' : 'Locali'}
-            <span className="ml-2 text-xs text-slate-500">
+            <span className={`ml-2 text-xs ${tab === s ? 'text-slate-300' : 'text-slate-500'}`}>
               ({capitoliAnag.filter(c => c.sorgente === s).length})
             </span>
           </button>

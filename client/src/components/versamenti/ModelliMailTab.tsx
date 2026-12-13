@@ -226,7 +226,7 @@ export default function ModelliMailTab({ modelli, enti, esempio, onRicarica, onE
         <div className="border-t border-slate-800 p-5 flex flex-col gap-3">
           <p className={etichettaCls}>Anteprima {esempio ? <>con <span className="normal-case tracking-normal text-slate-300">{esempio.descr}</span></> : '(carica un file per vederla con un ente vero)'}</p>
           <div className="bg-white text-slate-900 rounded-lg overflow-hidden">
-            <div className="px-4 py-2 border-b border-slate-200 text-sm"><span className="text-slate-500">Oggetto:</span> <b>{ctx ? applica(bozza.oggetto, ctx) : bozza.oggetto}</b></div>
+            <div className="px-4 py-2 border-b border-slate-200 text-sm"><span className="text-gray-500">Oggetto:</span> <b>{ctx ? applica(bozza.oggetto, ctx) : bozza.oggetto}</b></div>
             <pre className="p-4 text-[13px] leading-relaxed whitespace-pre-wrap" style={{ fontFamily: 'Calibri, Arial, sans-serif' }}>{ctx ? applica(bozza.testo, ctx) : bozza.testo}</pre>
           </div>
           {esempio && (
