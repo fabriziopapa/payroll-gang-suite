@@ -5,6 +5,9 @@
 @tailwind utilities;
 
 @layer base {
+  /* L'app e' solo scura: barre di scorrimento, menu dei select, campi data e
+     riempimento automatico seguono il tema (vedi anche il meta in index.html). */
+  :root { color-scheme: dark; }
   html {
     font-family: 'Inter', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
@@ -18,8 +21,10 @@
 }
 
 @layer utilities {
-  .pgs-h-schermo     { height:     calc(100vh - var(--pgs-env-h, 0px)); }
-  .pgs-min-h-schermo { min-height: calc(100vh - var(--pgs-env-h, 0px)); }
+  /* 100dvh: sul telefono 100vh comprende la barra del browser e il fondo della
+     pagina finirebbe sotto; chi non conosce dvh tiene la riga con 100vh */
+  .pgs-h-schermo     { height:     calc(100vh - var(--pgs-env-h, 0px)); height:     calc(100dvh - var(--pgs-env-h, 0px)); }
+  .pgs-min-h-schermo { min-height: calc(100vh - var(--pgs-env-h, 0px)); min-height: calc(100dvh - var(--pgs-env-h, 0px)); }
   .pgs-sotto-banner  { top: var(--pgs-env-h, 0px); }
 }
 
@@ -109,4 +114,27 @@
 @media (max-width: 48rem) {
   .pgs-schede { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .pgs-schede::-webkit-scrollbar { display: none; }
+}
+
+/* ── Notifiche (ToastManager) ─────────────────────────────── */
+@keyframes pgsToastIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ── Movimento ridotto (impostazione del sistema) ──────────────
+   Niente animazioni ne' transizioni; gli indicatori di attesa
+   (animate-spin, animate-pulse) continuano: senza movimento
+   sembrerebbero bloccati. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin):not(.animate-pulse),
+  *:not(.animate-spin):not(.animate-pulse)::before,
+  *:not(.animate-spin):not(.animate-pulse)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

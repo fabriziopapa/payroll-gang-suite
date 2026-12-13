@@ -1,7 +1,7 @@
 # Payroll Gang Suite
 
 [![License](https://img.shields.io/badge/license-Proprietary%20%C2%A9%202026%20Fabrizio%20Papa-ef4444?style=flat-square)](./LICENSE)
-[![Version](https://img.shields.io/badge/version-26.12.15-0ea5e9?style=flat-square)]()
+[![Version](https://img.shields.io/badge/version-26.12.16-0ea5e9?style=flat-square)]()
 [![Status](https://img.shields.io/badge/status-active-22c55e?style=flat-square)]()
 
 [![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)]()
@@ -47,6 +47,8 @@ payroll-gang-suite/
 │       │                        #   client.test.ts: niente refresh dopo un 401 di login/attivazione)
 │       ├── components/          # Componenti React (ConfirmDialog, ToastManager, Layout,
 │       │                        #   ModaleContiCsa, PaesiContoCard, TipiContoPage, …)
+│       │                        #   CaricaPagina.tsx: errore della singola pagina dentro il guscio
+│       │                        #   («versione nuova» se un file a richiesta non c'e' piu' dopo un deploy)
 │       │   ├── editor/          #   DettaglioCard, DettaglioFormModal, ComunicazioneModal,
 │       │   │                    #   ProvvedimentoMancanteModal (file HR fermo se manca l'ID provvedimento)
 │       │   ├── versamenti/      #   Versamenti enti: RubricaEntiTab, ModelliMailTab, Modali
@@ -65,7 +67,9 @@ payroll-gang-suite/
 │       ├── pages/               # Dashboard, Editor, Viewer, Ricerca, Anagrafiche, Voci,
 │       │                        # Capitoli, Certificati, Emolumenti (EmolumentiArea: due schede), PdfRegionEditor,
 │       │                        # Impostazioni, Utenti, VersamentiEnti (stampa versamenti → EML per ente),
-│       │                        # CralPage (Modulo CRAL, solo admin, caricata a richiesta)
+│       │                        # CralPage (Modulo CRAL, solo admin, caricata a richiesta);
+│       │                        # dalla 26.12.16 a richiesta anche Impostazioni, Utenti, Audit, Certificati,
+│       │                        # template certificati, Verifica liquidato, Certificati PDF, Emolumenti, Versamenti
 │       ├── store/               # Stato globale Zustand (useStore.ts); paginaRicordata.ts: pagina da riaprire dopo un aggiornamento del browser
 │       ├── types/               # Interfacce TypeScript + APP_VERSION
 │       └── utils/               # CSV / PDF / EML builder, calcoli scorporo (biz.ts),
@@ -138,6 +142,7 @@ payroll-gang-suite/
 ├── .githooks/pre-commit         # Guardrail PII e segreti (CF, matricole, idAb, chiavi)
 ├── pgs-diagnosi-trasferimento.sh # Diagnosi di sola lettura e soli conteggi (pesi, cifratura, orfani, limiti del proxy): `bash pgs-diagnosi-trasferimento.sh` da root
 ├── pgs-diagnosi-ordini.sh       # Diagnosi di sola lettura degli eventi CRAL a ordine (prodotti, quantita', pagati/consegnati), senza persone: `bash pgs-diagnosi-ordini.sh [TITOLO]` da root
+├── pgs-verifica-client.sh       # Verifica di sola lettura del client pubblicato (cache di index.html, file JS/CSS a richiesta): `bash pgs-verifica-client.sh https://indirizzo`
 └── LICENSE
 ```
 
@@ -642,6 +647,17 @@ sono il runbook di una specifica installazione e vivono nella documentazione
 operativa interna. Chi vuole eseguire il progetto trova tutto il necessario in
 *Setup sviluppo* e in `.env.example`.
 
+**Dopo ogni aggiornamento**: `bash pgs-verifica-client.sh https://indirizzo-di-pgs`
+(sola lettura, da qualunque macchina con `curl`). Controlla due cose:
+- che `index.html` non resti a lungo nella cache del browser (consigliato
+  `Cache-Control: no-cache`: altrimenti chi ricarica dopo un deploy riprende la
+  versione vecchia);
+- che tutti i file JavaScript e CSS, comprese le pagine caricate a richiesta,
+  rispondano `200` con il tipo giusto.
+
+Chi aveva PGS aperto da prima dell'aggiornamento, alla prima pagina caricata a
+richiesta vede «È uscita una versione nuova di PGS» e ricarica.
+
 ---
 
 ## Banner d'ambiente (dalla 26.11.14)
@@ -713,6 +729,18 @@ Copiare `.env.example` → `.env`. Valori obbligatori:
 
 
 > Convenzione versioni: gli aggiornamenti di **sicurezza** usano il suffisso **`.S`** (es. `26.08.08.S`) per distinguerli dai rilasci funzionali.
+
+### 26.12.16
+**Accessibilita' e caricamento delle pagine (dal report Modern Web Guidance del 13/12)**
+
+- **Accesso**: etichette collegate ai campi Email e Codice OTP (anche nel primo accesso); l'aiuto «Il codice si aggiorna ogni 30 secondi» e' associato al campo; gli errori si annunciano (`role="alert"`). Focus iniziale, invio automatico a 6 cifre e `autocomplete` invariati.
+- **Barra laterale sul telefono** (`Layout.tsx`): a menu chiuso le voci non sono piu' raggiungibili col Tab (prima si attraversavano 13 voci invisibili); aperto, il resto della pagina e' inerte, il focus va sulla prima voce, Esc o un tocco sul fondo chiudono e riportano il focus sull'hamburger, scelta una voce il focus va sul contenuto. Hamburger con nome, `aria-expanded`, 40 px (44 al tocco). Allargando la finestra col menu aperto il menu si chiude (prima si riapriva da solo restringendo). *Privacy & Cookie* dal menu chiude il menu. Desktop invariato.
+- **Navigazione**: «Vai al contenuto» come primo Tab (visibile solo da tastiera, sotto il banner d'ambiente), `aria-current` sulla voce attiva, nomi ai due `<nav>` (*Menu principale*, *Percorso*).
+- **Notifiche** (`ToastManager.tsx`, stessa `showToast`): annunciate dagli screen reader con due regioni live sempre presenti; **errori e avvisi restano finche' non si chiudono**, info e successi 8 s con il tempo fermo col mouse sopra o il focus dentro; al massimo 5 visibili; × con nome. Sul telefono non sono piu' tagliate a sinistra. Montate in `main.tsx`: l'avviso «Errore server temporaneo» all'avvio ora si vede (prima andava perso perche' la pagina di accesso non le aveva).
+- **Caricamento**: Impostazioni, Utenti, Audit, Certificati, template certificati, Verifica liquidato, Certificati PDF, Emolumenti e Versamenti si caricano a richiesta. Blocco iniziale **719 → 341 kB (185 → 86 kB gzip)**; per aprire la Dashboard si scaricano 480 kB invece di 850. Nuovo `CaricaPagina.tsx`: se dopo un aggiornamento un file a richiesta non c'e' piu', «E' uscita una versione nuova di PGS» col menu ancora usabile (prima «Errore imprevisto» a tutto schermo); anche un errore in una pagina resta dentro il guscio.
+- **Tema e movimento**: `color-scheme: dark` (caselle di spunta, pulsanti di scelta, elenchi dei menu a tendina, caricamento file e barre di scorrimento ora scuri), `theme-color`; con *movimento ridotto* attivo nel sistema niente animazioni ne' transizioni, gli indicatori di attesa continuano a girare; altezza del guscio in `dvh` (sul telefono il fondo non finisce sotto la barra del browser). Il foglio del PDF resta chiaro (`color-scheme: light`, PDF identico).
+- Nuovo `pgs-verifica-client.sh` (sola lettura): cache di `index.html` e risposta di tutti i file JS/CSS.
+- Verifiche: typecheck, test client 155/155, build. Confronto in Chrome della 26.12.15 e della 26.12.16 con le stesse risposte simulate del server: 13 pagine a 1280 e 390 px con testo e chiamate identici e nessun errore; pagina di accesso e PDF identici pixel per pixel; 45 prove di comportamento (accesso, menu, tastiera, notifiche, movimento ridotto, file a richiesta mancante). Server e database invariati, nessuna migrazione.
 
 ### 26.12.15
 **CRAL fra produzione e pre-produzione: applicazione per intero in una transazione, export in chiaro disattivato**

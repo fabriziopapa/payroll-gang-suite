@@ -265,6 +265,8 @@ export async function buildPdfDoc(ctx: PdfContext) {
     'left:0',
     'width:794px',
     'background:#ffffff',
+    // l'app dichiara color-scheme: dark; il foglio del PDF resta chiaro
+    'color-scheme:light',
     'overflow:visible',
   ].join(';')
   container.innerHTML = buildPdfFragment(ctx)

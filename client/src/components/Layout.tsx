@@ -2,12 +2,11 @@
 // PAYROLL GANG SUITE — Layout principale (sidebar + topbar)
 // ============================================================
 
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react'
 import { useStore, type PageId } from '../store/useStore'
 import { authApi } from '../api/endpoints'
 import { APP_NAME, APP_VERSION } from '../types'
 import PrivacyCookieModal from './PrivacyCookieModal'
-import ToastManager from './ToastManager'
 import { useScorrimento } from './Scorrevole'
 import EasterEggCredits from './easter-egg/EasterEggCredits'
 
@@ -176,6 +175,15 @@ const NAV_ITEMS: NavItem[] = [
   },
 ]
 
+// ── Desktop = soglia lg di Tailwind (1024 px): sotto, la barra e' un cassetto ──
+const MQ_DESKTOP = '(min-width: 1024px)'
+function iscriviDesktop(cb: () => void) {
+  const mq = window.matchMedia(MQ_DESKTOP)
+  mq.addEventListener('change', cb)
+  return () => mq.removeEventListener('change', cb)
+}
+const isDesktop = () => window.matchMedia(MQ_DESKTOP).matches
+
 interface LayoutProps {
   children: React.ReactNode
 }
@@ -195,6 +203,42 @@ export default function Layout({ children }: LayoutProps) {
   const navScorre = useScorrimento<HTMLElement>()
   const [showPrivacy, setShowPrivacy] = useState(false)
   const [showEasterEgg, setShowEasterEgg] = useState(false)
+
+  // ── Barra laterale come cassetto (sotto lg) ─────────────────
+  // Chiusa: invisible (fuori dal Tab e dagli screen reader). Aperta: il resto
+  // della pagina e' inerte, Esc chiude, il focus entra e torna all'hamburger.
+  const desktop      = useSyncExternalStore(iscriviDesktop, isDesktop)
+  const cassetto     = sidebarOpen && !desktop
+  const hamburgerRef = useRef<HTMLButtonElement>(null)
+  const principaleRef = useRef<HTMLDivElement>(null)
+  const mainRef      = useRef<HTMLElement>(null)
+
+  // passando a desktop il cassetto si chiude (niente contenuto inerte rimasto)
+  useEffect(() => { if (desktop) setSidebarOpen(false) }, [desktop])
+
+  // inert e' una proprieta' DOM: @types/react 18 non conosce l'attributo
+  useEffect(() => {
+    if (principaleRef.current) principaleRef.current.inert = cassetto
+  }, [cassetto])
+
+  // all'apertura il focus va sulla prima voce
+  useEffect(() => {
+    if (cassetto) navScorre.ref.current?.querySelector<HTMLButtonElement>('button')?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cassetto])
+
+  const chiudiCassetto = useCallback((fuoco: 'hamburger' | 'contenuto') => {
+    setSidebarOpen(false)
+    // dopo il render: l'hamburger non e' piu' dentro un blocco inerte
+    requestAnimationFrame(() => (fuoco === 'hamburger' ? hamburgerRef.current : mainRef.current)?.focus())
+  }, [])
+
+  useEffect(() => {
+    if (!cassetto) return
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') chiudiCassetto('hamburger') }
+    document.addEventListener('keydown', k)
+    return () => document.removeEventListener('keydown', k)
+  }, [cassetto, chiudiCassetto])
 
   // ── Easter Egg: sequenza tastiera ─────────────────────────
   const eeSeqRef      = useRef<string[]>([])
@@ -250,12 +294,34 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <div className="pgs-h-schermo bg-slate-950 flex overflow-hidden">
 
+      {/* Collegamento per saltare il menu: visibile solo col focus da tastiera.
+          Sposta il focus senza cambiare l'indirizzo (PGS non usa l'hash). */}
+      {!cassetto && <a
+        href="#contenuto"
+        onClick={e => { e.preventDefault(); mainRef.current?.focus() }}
+        style={{ top: 'calc(var(--pgs-env-h, 0px) + 0.5rem)' }}
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:z-[300] focus:px-3 focus:py-2
+                   focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:text-sm focus:font-medium
+                   focus:outline-none focus:ring-2 focus:ring-white"
+      >
+        Vai al contenuto
+      </a>}
+
       {/* ── Sidebar ─────────────────────────────────────────── */}
-      <aside className={`
+      <aside
+        id="pgs-menu-laterale"
+        role={cassetto ? 'dialog' : undefined}
+        aria-modal={cassetto ? true : undefined}
+        aria-label={cassetto ? 'Menu' : undefined}
+        className={`
         fixed bottom-0 pgs-sotto-banner left-0 z-40 w-60 bg-slate-900 border-r border-slate-800
-        flex flex-col transition-transform duration-200
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-        lg:translate-x-0 lg:static lg:inset-auto
+        flex flex-col duration-200
+        ${sidebarOpen
+          // aprendo: visibile subito (si puo' dare il focus alla prima voce);
+          // chiudendo: resta visibile per i 200 ms dello scorrimento, poi esce dal Tab
+          ? 'translate-x-0 visible transition-transform'
+          : '-translate-x-full invisible transition-[transform,visibility]'}
+        lg:visible lg:translate-x-0 lg:static lg:inset-auto
       `}>
         {/* Brand */}
         <div className="flex items-center gap-3 px-4 py-5 border-b border-slate-800">
@@ -281,7 +347,7 @@ export default function Layout({ children }: LayoutProps) {
         {/* senza barra: sfuma dove ci sono altre voci, con il segnale in basso */}
         <div className="relative flex-1 min-h-0 flex flex-col">
         {navScorre.stato.giu && <span aria-hidden="true" className="absolute bottom-1.5 left-1/2 -translate-x-1/2 z-10 pointer-events-none text-[11px] px-2 py-0.5 rounded-full bg-slate-800/95 border border-slate-600 text-slate-300 shadow-lg whitespace-nowrap">altre voci ↓</span>}
-        <nav ref={navScorre.ref} className="flex-1 min-h-0 px-3 py-4 space-y-0.5 overflow-y-auto pgs-senza-barra pgs-sfuma">
+        <nav ref={navScorre.ref} aria-label="Menu principale" className="flex-1 min-h-0 px-3 py-4 space-y-0.5 overflow-y-auto pgs-senza-barra pgs-sfuma">
           {visibleNavItems.map(item => (
             <React.Fragment key={item.id}>
             {item.section && (
@@ -290,7 +356,8 @@ export default function Layout({ children }: LayoutProps) {
               </p>
             )}
             <button
-              onClick={() => { navigate(item.id); setSidebarOpen(false) }}
+              aria-current={currentPage === item.id || ((isEditor || isViewer) && item.id === 'dashboard') ? 'page' : undefined}
+              onClick={() => { navigate(item.id); if (cassetto) chiudiCassetto('contenuto'); else setSidebarOpen(false) }}
               className={`
                 w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium
                 transition-colors text-left
@@ -333,7 +400,7 @@ export default function Layout({ children }: LayoutProps) {
           </button>
 
           <button
-            onClick={() => setShowPrivacy(true)}
+            onClick={() => { setSidebarOpen(false); setShowPrivacy(true) }}
             className="w-full flex items-center gap-3 px-3 py-1.5 rounded-lg text-xs
                        text-slate-600 hover:text-slate-400 hover:bg-slate-800/50
                        transition-colors mt-0.5"
@@ -351,23 +418,29 @@ export default function Layout({ children }: LayoutProps) {
       {/* Overlay mobile */}
       {sidebarOpen && (
         <div
+          aria-hidden="true"
           className="fixed inset-0 z-30 bg-black/60 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => chiudiCassetto('hamburger')}
         />
       )}
 
       {/* ── Main ────────────────────────────────────────────── */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div ref={principaleRef} className="flex-1 flex flex-col min-w-0">
 
         {/* Topbar */}
         <header className="sticky top-0 z-20 h-14 bg-slate-900/80 backdrop-blur
                            border-b border-slate-800 flex items-center px-4 gap-3">
           {/* Hamburger mobile */}
           <button
+            ref={hamburgerRef}
+            type="button"
+            aria-label="Apri il menu"
+            aria-expanded={sidebarOpen}
+            aria-controls="pgs-menu-laterale"
             onClick={() => setSidebarOpen(true)}
-            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            className="lg:hidden p-2.5 [@media(pointer:coarse)]:p-3 -ml-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
           >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg aria-hidden="true" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
@@ -418,12 +491,11 @@ export default function Layout({ children }: LayoutProps) {
         </header>
 
         {/* Content */}
-        <main className="flex-1 overflow-auto">
+        <main id="contenuto" ref={mainRef} tabIndex={-1} className="flex-1 overflow-auto outline-none">
           {children}
         </main>
       </div>
       {showPrivacy && <PrivacyCookieModal onClose={() => setShowPrivacy(false)} />}
-      <ToastManager />
       {showEasterEgg && (
         <EasterEggCredits onClose={() => setShowEasterEgg(false)} />
       )}

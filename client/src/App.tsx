@@ -26,18 +26,22 @@ import EditorPage         from './pages/EditorPage'
 import AnagrafichePage    from './pages/AnagrafichePage'
 import VociPage           from './pages/VociPage'
 import CapitoliPage       from './pages/CapitoliPage'
-import ImpostazioniPage   from './pages/ImpostazioniPage'
-import GestioneUtentiPage from './pages/GestioneUtentiPage'
-import AuditPage          from './pages/AuditPage'
 import ViewerPage         from './pages/ViewerPage'
 import RicercaPage        from './pages/RicercaPage'
-import CertificatiPage    from './pages/CertificatiPage'
-import CertificatiTemplatePage from './pages/CertificatiTemplatePage'
-import VerificaLiquidatoPage from './pages/VerificaLiquidatoPage'
-import PdfRegionTemplatesPage from './pages/PdfRegionTemplatesPage'
-import EmolumentiArea     from './pages/EmolumentiArea'
-import VersamentiEntiPage from './pages/VersamentiEntiPage'
 import { paginaRicordata } from './store/paginaRicordata'
+import { CaricaPagina } from './components/CaricaPagina'
+
+// Pagine usate di rado: caricate a richiesta (blocco iniziale 185 → 85 kB gzip).
+// Le pagine del lavoro quotidiano restano nel blocco principale: nessuna attesa.
+const ImpostazioniPage = lazy(() => import('./pages/ImpostazioniPage'))
+const GestioneUtentiPage = lazy(() => import('./pages/GestioneUtentiPage'))
+const AuditPage = lazy(() => import('./pages/AuditPage'))
+const CertificatiPage = lazy(() => import('./pages/CertificatiPage'))
+const CertificatiTemplatePage = lazy(() => import('./pages/CertificatiTemplatePage'))
+const VerificaLiquidatoPage = lazy(() => import('./pages/VerificaLiquidatoPage'))
+const PdfRegionTemplatesPage = lazy(() => import('./pages/PdfRegionTemplatesPage'))
+const EmolumentiArea = lazy(() => import('./pages/EmolumentiArea'))
+const VersamentiEntiPage = lazy(() => import('./pages/VersamentiEntiPage'))
 
 // Lazy: unica pagina che porta pdfjs-dist (canvas rendering, Step 7/usePdfDocument)
 // — code-split dedicato, niente nel bundle principale finché un admin non apre
@@ -267,6 +271,8 @@ export default function App() {
   // ── App autenticata ───────────────────────────────────────
   return (
     <Layout>
+      <CaricaPagina key={currentPage}>
+      <Suspense fallback={<PdfEditorLoadingFallback />}>
       {currentPage === 'dashboard'    && <DashboardPage />}
       {currentPage === 'editor'       && <EditorPage />}
       {currentPage === 'anagrafiche'  && <AnagrafichePage />}
@@ -293,6 +299,8 @@ export default function App() {
           <PdfRegionEditorPage />
         </Suspense>
       )}
+      </Suspense>
+      </CaricaPagina>
     </Layout>
   )
 }

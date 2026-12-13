@@ -1895,7 +1895,7 @@ export default function EmolumentiPage() {
         <>
           {/* Percorso in cima alla pagina, fuori dalla card: e' un'indicazione
               di dove ci si trova, non un comando della lavorazione. */}
-          <nav className="flex items-center gap-2 text-sm min-w-0 -mt-2">
+          <nav aria-label="Percorso" className="flex items-center gap-2 text-sm min-w-0 -mt-2">
             <button
               onClick={() => { setVista('elenco'); void caricaElenco() }}
               className="text-slate-400 hover:text-slate-100 transition"

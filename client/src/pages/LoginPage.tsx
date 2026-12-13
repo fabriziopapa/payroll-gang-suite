@@ -381,10 +381,12 @@ export default function LoginPage() {
 
                 <form onSubmit={handleActivateSubmit} className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                    <label htmlFor="attiva-otp" className="block text-sm font-medium text-slate-300 mb-1.5">
                       Codice OTP (dall'app Authenticator)
                     </label>
                     <input
+                      id="attiva-otp"
+                      aria-describedby="attiva-otp-aiuto"
                       ref={activateTokenRef}
                       type="text"
                       inputMode="numeric"
@@ -400,13 +402,13 @@ export default function LoginPage() {
                                  focus:outline-none focus:ring-2 focus:ring-indigo-500
                                  disabled:opacity-50 transition font-mono"
                     />
-                    <p className="text-xs text-slate-500 mt-1.5">
+                    <p id="attiva-otp-aiuto" className="text-xs text-slate-500 mt-1.5">
                       Il codice si aggiorna ogni 30 secondi
                     </p>
                   </div>
 
                   {activateError && (
-                    <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-950 border border-red-800">
+                    <div role="alert" className="flex items-start gap-2.5 p-3 rounded-lg bg-red-950 border border-red-800">
                       <svg className="w-4 h-4 text-red-400 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                           d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -451,10 +453,12 @@ export default function LoginPage() {
 
               {/* Email */}
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                <label htmlFor="login-email" className="block text-sm font-medium text-slate-300 mb-1.5">
                   Email
                 </label>
                 <input
+                  id="login-email"
+                  spellCheck={false}
                   name="username"
                   type="email"
                   autoComplete="email"
@@ -472,10 +476,12 @@ export default function LoginPage() {
 
               {/* TOTP */}
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                <label htmlFor="login-otp" className="block text-sm font-medium text-slate-300 mb-1.5">
                   Codice OTP
                 </label>
                 <input
+                  id="login-otp"
+                  aria-describedby="login-otp-aiuto"
                   ref={tokenRef}
                   type="text"
                   inputMode="numeric"
@@ -491,14 +497,14 @@ export default function LoginPage() {
                              focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent
                              disabled:opacity-50 transition font-mono"
                 />
-                <p className="text-xs text-slate-500 mt-1.5">
+                <p id="login-otp-aiuto" className="text-xs text-slate-500 mt-1.5">
                   Il codice si aggiorna ogni 30 secondi
                 </p>
               </div>
 
               {/* Errore */}
               {error && (
-                <div className="flex items-start gap-2.5 p-3 rounded-lg bg-red-950 border border-red-800">
+                <div role="alert" className="flex items-start gap-2.5 p-3 rounded-lg bg-red-950 border border-red-800">
                   <svg className="w-4 h-4 text-red-400 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                       d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
